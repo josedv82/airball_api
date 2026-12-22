@@ -27,7 +27,10 @@ COPY . /app
 # image (Ubuntu noble, the rocker/r-ver base); compiling hoopR's dependency tree from
 # CRAN source failed on Render. dependencies=NA installs Imports
 # only -- TRUE would also pull Suggests such as arrow.
-RUN R -e 'options(HTTPUserAgent=sprintf("R/%s R (%s)", getRversion(), paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"]))); install.packages(c("hoopR", "pdftools", "arrow"), dependencies=NA, repos="https://packagemanager.posit.co/cran/__linux__/noble/latest"); if (!requireNamespace("hoopR", quietly=TRUE)) stop("hoopR failed to install"); if (!requireNamespace("pdftools", quietly=TRUE)) stop("pdftools failed to install")'
+# pdftools/arrow are NOT installed: pdftools binary install failed
+# on Render 2026-12-22 (missing otelsdk); airball falls back to
+# pdftotext (poppler-utils above), hoopR loaders work without arrow.
+RUN R -e 'options(HTTPUserAgent=sprintf("R/%s R (%s)", getRversion(), paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"]))); install.packages(c("hoopR"), dependencies=NA, repos="https://packagemanager.posit.co/cran/__linux__/noble/latest"); if (!requireNamespace("hoopR", quietly=TRUE)) stop("hoopR failed to install")'
 RUN R -e 'remotes::install_deps(dependencies=TRUE, repos="https://cran.r-project.org"); if (!requireNamespace("airball", quietly=TRUE)) stop("airball failed to install")'
 
 EXPOSE 8000
