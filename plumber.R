@@ -179,10 +179,14 @@ function(team, from = NULL, days = 14, res) {
   if (is_v1_error(loaded)) return(fail(res, loaded))
   logs <- load_player_logs(season, request_id)
   if (is_v1_error(logs)) return(fail(res, logs))
+  # Injury transactions never fail the request: on source failure
+  # the payload carries coverage.available = FALSE instead.
+  injuries <- fetch_injury_transactions(team, start,
+                                        start + days - 1L, request_id)
   meta <- v1_meta(request_id, loaded$source_snapshot_id,
                   loaded$venue_table_version, loaded$is_provisional)
   respond(res, players_road_trip_payload(loaded$features, logs, team,
-                                         start, days, meta),
+                                         start, days, meta, injuries),
           request_id, season, loaded$source_snapshot_id,
           paste0("/v1/teams/", team, "/players/road-trip"),
           paste0("from=", start, "&days=", days))

@@ -957,7 +957,8 @@ player_road_trip_payload <- function(features, logs_loaded, team,
 # when a leg venue is unknown (never a partial sum). feat_key is
 # computed once for the whole roster; no per-player payload calls.
 players_road_trip_payload <- function(features, logs_loaded, team,
-                                      start_date, days, meta) {
+                                      start_date, days, meta,
+                                      injuries_loaded = NULL) {
   end_date <- start_date + days - 1L
   logs <- logs_loaded$logs
   mine <- features[which(features$team_tricode == team &
@@ -968,6 +969,7 @@ players_road_trip_payload <- function(features, logs_loaded, team,
   feat_east <- as.Date(features$tipoff_utc, tz = "America/New_York")
   feat_key <- paste(feat_east, features$team_tricode)
   team_logs <- logs[which(logs$team == team), ]
+  injury_events <- prepare_injury_events(injuries_loaded)
   rows <- list()
   for (id in unique(team_logs$player_id)) {
     his <- logs[which(logs$player_id == id), ]
@@ -1007,9 +1009,10 @@ players_road_trip_payload <- function(features, logs_loaded, team,
       } else NA_real_
       if (is.na(km)) leg_incomplete <- TRUE else leg_km <- c(leg_km, km)
     }
+    player_name <- his_team$player[which.max(his_team$game_date)]
     rows[[length(rows) + 1L]] <- list(
       player_id = as.character(id),
-      player = his_team$player[which.max(his_team$game_date)],
+      player = player_name,
       games_played = as.integer(games_played),
       team_games = as.integer(nrow(mine)),
       minutes_total = minutes_total,
@@ -1028,7 +1031,9 @@ players_road_trip_payload <- function(features, logs_loaded, team,
       minutes_total_season = if (all(is.na(his_team$minutes))) NA_real_
                              else round(sum(his_team$minutes,
                                             na.rm = TRUE), 1),
-      last_game_date = format(max(his_team$game_date), "%Y-%m-%d")
+      last_game_date = format(max(his_team$game_date), "%Y-%m-%d"),
+      injuries = player_injury_events(injury_events, player_name,
+                                      start_date, end_date)
     )
   }
   if (length(rows)) {
@@ -1064,6 +1069,8 @@ players_road_trip_payload <- function(features, logs_loaded, team,
                                                   na.rm = TRUE))
       ),
       players = rows,
+      injuries = injuries_payload_block(injuries_loaded, start_date,
+                                        end_date),
       caveats = c(list(
         "Everyone who appeared for this team this season, including players since traded away. games_played and minutes count appearances for this team in the window; rest, back-to-backs and travel follow appearances for any team.",
         "A DNP does not mean he did not travel. Players usually travel with the team when inactive, so player travel understates travel for anyone who sat games mid-trip.",
@@ -1079,4 +1086,498 @@ players_road_trip_payload <- function(features, logs_loaded, team,
     ),
     meta = meta
   )
+}
+
+# --- injury transactions --------------------------------------------------
+# Injury/IL transactions from prosportstransactions.com, via
+# airball::nba_injuries() first and a defensive parser in this file
+# as fallback (same source, same query). The legacy /nba_injuries
+# route returned null live on 2026-12-22: nba_injuries() swallows
+# every error into NA, and the source serves a JavaScript
+# bot-challenge page ("One moment, please...") to datacenter IPs,
+# verified from the build environment that day. So availability is
+# explicit in the payload: available = FALSE with a note means
+# unknown, never "no injuries". Fetched once per team + window
+# (120-day lookback before the window so an injury placed before
+# the window and still ongoing shows up), cached 6 hours on
+# success, 30 minutes on failure so a transient block can recover.
+# httr2/xml2 are in the image as airball Imports and are declared
+# in this repo's DESCRIPTION too.
+
+TEAM_NICKNAMES <- c(
+  ATL = "Hawks", BKN = "Nets", BOS = "Celtics", CHA = "Hornets",
+  CHI = "Bulls", CLE = "Cavaliers", DAL = "Mavericks",
+  DEN = "Nuggets", DET = "Pistons", GSW = "Warriors",
+  HOU = "Rockets", IND = "Pacers", LAC = "Clippers",
+  LAL = "Lakers", MEM = "Grizzlies", MIA = "Heat", MIL = "Bucks",
+  MIN = "Timberwolves", NOP = "Pelicans", NYK = "Knicks",
+  OKC = "Thunder", ORL = "Magic", PHI = "76ers", PHX = "Suns",
+  POR = "Blazers", SAC = "Kings", SAS = "Spurs", TOR = "Raptors",
+  UTA = "Jazz", WAS = "Wizards")
+
+.injury_cache <- new.env(parent = emptyenv())
+
+# Manual accent map: iconv ASCII//TRANSLIT drops letters like
+# ć/č in the C locale the API image runs in, which would
+# break matching roster names (Jokić) to source names (Jokic).
+ACCENT_MAP <- c(
+  "à" = "a", "À" = "a", "á" = "a", "Á" = "a", "â" = "a", "Â" = "a",
+  "ã" = "a", "Ã" = "a", "ä" = "a", "Ä" = "a", "å" = "a", "Å" = "a",
+  "ā" = "a", "Ā" = "a", "ă" = "a", "Ă" = "a", "ą" = "a", "Ą" = "a",
+  "ǎ" = "a", "Ǎ" = "a", "ạ" = "a", "Ạ" = "a", "ả" = "a", "Ả" = "a",
+  "ấ" = "a", "Ấ" = "a", "ầ" = "a", "Ầ" = "a", "ẩ" = "a", "Ẩ" = "a",
+  "ẫ" = "a", "Ẫ" = "a", "ậ" = "a", "Ậ" = "a", "ắ" = "a", "Ắ" = "a",
+  "ằ" = "a", "Ằ" = "a", "ẳ" = "a", "Ẳ" = "a", "ẵ" = "a", "Ẵ" = "a",
+  "ặ" = "a", "Ặ" = "a", "ç" = "c", "Ç" = "c", "ć" = "c", "Ć" = "c",
+  "ĉ" = "c", "Ĉ" = "c", "ċ" = "c", "Ċ" = "c", "č" = "c", "Č" = "c",
+  "ď" = "d", "Ď" = "d", "đ" = "d", "Đ" = "d", "ð" = "d", "Ð" = "d",
+  "è" = "e", "È" = "e", "é" = "e", "É" = "e", "ê" = "e", "Ê" = "e",
+  "ë" = "e", "Ë" = "e", "ē" = "e", "Ē" = "e", "ĕ" = "e", "Ĕ" = "e",
+  "ė" = "e", "Ė" = "e", "ę" = "e", "Ę" = "e", "ě" = "e", "Ě" = "e",
+  "ẹ" = "e", "Ẹ" = "e", "ẻ" = "e", "Ẻ" = "e", "ẽ" = "e", "Ẽ" = "e",
+  "ế" = "e", "Ế" = "e", "ề" = "e", "Ề" = "e", "ể" = "e", "Ể" = "e",
+  "ễ" = "e", "Ễ" = "e", "ệ" = "e", "Ệ" = "e", "ĝ" = "g", "Ĝ" = "g",
+  "ğ" = "g", "Ğ" = "g", "ġ" = "g", "Ġ" = "g", "ģ" = "g", "Ģ" = "g",
+  "ĥ" = "h", "Ĥ" = "h", "ħ" = "h", "Ħ" = "h", "ì" = "i", "Ì" = "i",
+  "í" = "i", "Í" = "i", "î" = "i", "Î" = "i", "ï" = "i", "Ï" = "i",
+  "ĩ" = "i", "Ĩ" = "i", "ī" = "i", "Ī" = "i", "ĭ" = "i", "Ĭ" = "i",
+  "į" = "i", "Į" = "i", "ı" = "i", "I" = "i", "ǐ" = "i", "Ǐ" = "i",
+  "ị" = "i", "Ị" = "i", "ỉ" = "i", "Ỉ" = "i", "ĵ" = "j", "Ĵ" = "j",
+  "ķ" = "k", "Ķ" = "k", "ĺ" = "l", "Ĺ" = "l", "ļ" = "l", "Ļ" = "l",
+  "ľ" = "l", "Ľ" = "l", "ŀ" = "l", "Ŀ" = "l", "ł" = "l", "Ł" = "l",
+  "ñ" = "n", "Ñ" = "n", "ń" = "n", "Ń" = "n", "ņ" = "n", "Ņ" = "n",
+  "ň" = "n", "Ň" = "n", "ŋ" = "n", "Ŋ" = "n", "ò" = "o", "Ò" = "o",
+  "ó" = "o", "Ó" = "o", "ô" = "o", "Ô" = "o", "õ" = "o", "Õ" = "o",
+  "ö" = "o", "Ö" = "o", "ø" = "o", "Ø" = "o", "ō" = "o", "Ō" = "o",
+  "ŏ" = "o", "Ŏ" = "o", "ő" = "o", "Ő" = "o", "ǒ" = "o", "Ǒ" = "o",
+  "ọ" = "o", "Ọ" = "o", "ỏ" = "o", "Ỏ" = "o", "ố" = "o", "Ố" = "o",
+  "ồ" = "o", "Ồ" = "o", "ổ" = "o", "Ổ" = "o", "ỗ" = "o", "Ỗ" = "o",
+  "ộ" = "o", "Ộ" = "o", "ớ" = "o", "Ớ" = "o", "ờ" = "o", "Ờ" = "o",
+  "ở" = "o", "Ở" = "o", "ỡ" = "o", "Ỡ" = "o", "ợ" = "o", "Ợ" = "o",
+  "ơ" = "o", "Ơ" = "o", "ŕ" = "r", "Ŕ" = "r", "ŗ" = "r", "Ŗ" = "r",
+  "ř" = "r", "Ř" = "r", "ś" = "s", "Ś" = "s", "ŝ" = "s", "Ŝ" = "s",
+  "ş" = "s", "Ş" = "s", "š" = "s", "Š" = "s", "ș" = "s", "Ș" = "s",
+  "ţ" = "t", "Ţ" = "t", "ť" = "t", "Ť" = "t", "ŧ" = "t", "Ŧ" = "t",
+  "ț" = "t", "Ț" = "t", "ù" = "u", "Ù" = "u", "ú" = "u", "Ú" = "u",
+  "û" = "u", "Û" = "u", "ü" = "u", "Ü" = "u", "ũ" = "u", "Ũ" = "u",
+  "ū" = "u", "Ū" = "u", "ŭ" = "u", "Ŭ" = "u", "ů" = "u", "Ů" = "u",
+  "ű" = "u", "Ű" = "u", "ų" = "u", "Ų" = "u", "ǔ" = "u", "Ǔ" = "u",
+  "ụ" = "u", "Ụ" = "u", "ủ" = "u", "Ủ" = "u", "ứ" = "u", "Ứ" = "u",
+  "ừ" = "u", "Ừ" = "u", "ử" = "u", "Ử" = "u", "ữ" = "u", "Ữ" = "u",
+  "ự" = "u", "Ự" = "u", "ư" = "u", "Ư" = "u", "ý" = "y", "Ý" = "y",
+  "ÿ" = "y", "Ÿ" = "y", "ŷ" = "y", "Ŷ" = "y", "ź" = "z", "Ź" = "z",
+  "ż" = "z", "Ż" = "z", "ž" = "z", "Ž" = "z", "æ" = "ae", "Æ" = "ae",
+  "œ" = "oe", "Œ" = "oe", "ß" = "ss", "þ" = "th", "Þ" = "th")
+
+names(ACCENT_MAP) <- local({
+  nm <- names(ACCENT_MAP)
+  Encoding(nm) <- "UTF-8"
+  nm
+})
+
+normalize_player_name <- function(x) {
+  vapply(as.character(x), function(one) {
+    if (is.na(one)) return(NA_character_)
+    one <- trimws(sub("^[^A-Za-z]+", "", one))
+    if (grepl(",", one, fixed = TRUE)) {  # "Last, First" -> "First Last"
+      parts <- trimws(strsplit(one, ",", fixed = TRUE)[[1]])
+      if (length(parts) >= 2L) one <- paste(parts[2], parts[1])
+    }
+    if (grepl("[^ -~]", one)) {
+      Encoding(one) <- "UTF-8"  # bytes are UTF-8; C locale disagrees
+      for (ch in names(ACCENT_MAP)) {
+        one <- gsub(ch, ACCENT_MAP[[ch]], one, fixed = TRUE)
+      }
+    }
+    ascii <- iconv(one, from = "UTF-8", to = "ASCII//TRANSLIT",
+                   sub = "")
+    if (!is.na(ascii)) one <- ascii
+    one <- tolower(one)
+    one <- gsub("[.'-]", "", one)
+    one <- gsub("[^a-z0-9 ]", " ", one)
+    words <- strsplit(trimws(gsub("\\s+", " ", one)), " ",
+                      fixed = TRUE)[[1]]
+    words <- words[!words %in% c("jr", "sr", "ii", "iii", "iv", "v")]
+    paste(words, collapse = " ")
+  }, character(1), USE.NAMES = FALSE)
+}
+
+classify_injury_event <- function(notes) {
+  n <- tolower(notes %||% "")
+  type <- if (grepl("placed on (the )?(il|injured list|injury list)",
+                    n)) {
+    "placed_on_il"
+  } else if (grepl("activated", n, fixed = TRUE)) {
+    "activated"
+  } else if (grepl("returned|return to", n)) {
+    "returned"
+  } else if (grepl("dtd|day.to.day", n)) {
+    "injury_dtd"
+  } else {
+    "other"
+  }
+  status <- if (grepl("out for (the )?season", n)) {
+    "out_for_season"
+  } else if (grepl("dtd|day.to.day", n)) {
+    "DTD"
+  } else if (grepl("placed on (the )?(il|injured list|injury list)",
+                   n)) {
+    "IL"
+  } else {
+    NA_character_
+  }
+  list(type = type, status = status)
+}
+
+empty_injury_rows <- function() {
+  data.frame(date = as.Date(character(0)),
+             team_nickname = character(0),
+             acquired = character(0),
+             relinquished = character(0),
+             notes = character(0),
+             stringsAsFactors = FALSE)
+}
+
+# Normalise a raw transaction table (airball or parser output) to
+# date / team_nickname / acquired / relinquished / notes. Names
+# have bullet prefixes stripped; empty names become NA.
+parse_injury_rows <- function(raw) {
+  if (!is.data.frame(raw) || !nrow(raw)) return(empty_injury_rows())
+  pick <- function(aliases) {
+    hit <- intersect(tolower(aliases), tolower(names(raw)))
+    if (!length(hit)) return(rep(NA_character_, nrow(raw)))
+    as.character(raw[[match(hit[1], tolower(names(raw)))]])
+  }
+  clean_name <- function(x) {
+    x <- trimws(sub("^[^A-Za-z]+", "", trimws(x %||% "")))
+    x[!nzchar(x)] <- NA_character_
+    x
+  }
+  dates_raw <- pick(c("Date", "date"))
+  dates <- suppressWarnings(as.Date(
+    dates_raw,
+    tryFormats = c("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d",
+                   "%b %d, %Y", "%d %b %Y")))
+  out <- data.frame(
+    date = dates,
+    team_nickname = trimws(pick(c("Team", "team"))),
+    acquired = clean_name(pick(c("Acquired", "acquired"))),
+    relinquished = clean_name(pick(c("Relinquished", "relinquished"))),
+    notes = trimws(pick(c("Notes", "notes"))),
+    stringsAsFactors = FALSE)
+  out <- out[!is.na(out$date) &
+               (!is.na(out$acquired) | !is.na(out$relinquished)), ]
+  out <- out[order(out$date), ]
+  rownames(out) <- NULL
+  out
+}
+
+injury_search_url <- function(nickname, from, to, start) {
+  paste0("https://www.prosportstransactions.com/basketball/Search/",
+         "SearchResults.php?Player=&Team=",
+         gsub(" ", "+", nickname, fixed = TRUE),
+         "&BeginDate=", format(from, "%Y-%m-%d"),
+         "&EndDate=", format(to, "%Y-%m-%d"),
+         "&ILChkBx=yes&InjuriesChkBx=yes&PersonalChkBx=yes",
+         "&Submit=Search&start=", start)
+}
+
+# Parse one search-results page. Returns the raw transaction
+# rows plus page facts the fetch loop needs; challenge / missing
+# table are reported, not hidden.
+parse_injury_page <- function(body) {
+  if (grepl("One moment, please", body, fixed = TRUE)) {
+    return(list(challenge = TRUE, has_table = FALSE,
+                no_results = FALSE, rows = NULL, n_body_rows = 0L))
+  }
+  doc <- xml2::read_html(body)
+  tables <- xml2::xml_find_all(
+    doc, paste0("//table[contains(concat(' ', ",
+                "normalize-space(@class), ' '), ' datatable ')]"))
+  if (!length(tables)) {
+    return(list(challenge = FALSE, has_table = FALSE,
+                no_results = grepl("no results|no transactions|0 results",
+                                   tolower(body)),
+                rows = NULL, n_body_rows = 0L))
+  }
+  trs <- xml2::xml_find_all(tables[[1]], ".//tr")
+  cells <- lapply(trs, function(tr) {
+    xml2::xml_text(xml2::xml_find_all(tr, "./th|./td"), trim = TRUE)
+  })
+  cells <- cells[lengths(cells) > 0L]
+  if (!length(cells)) {
+    return(list(challenge = FALSE, has_table = TRUE,
+                no_results = FALSE, rows = NULL, n_body_rows = 0L))
+  }
+  header <- gsub("[^a-z]", "", tolower(cells[[1]]))
+  has_header <- any(grepl("date", header))
+  cols <- if (has_header) {
+    match(c("date", "team", "acquired", "relinquished", "notes"),
+          header)
+  } else {
+    1:5
+  }
+  body_rows <- if (has_header) cells[-1] else cells
+  page_rows <- lapply(body_rows, function(r) {
+    vals <- ifelse(is.na(cols) | cols > length(r), NA_character_,
+                   r[pmin(cols, length(r))])
+    stats::setNames(as.list(vals),
+                    c("Date", "Team", "Acquired", "Relinquished",
+                      "Notes"))
+  })
+  rows <- if (length(page_rows)) {
+    do.call(rbind, lapply(page_rows, as.data.frame,
+                          stringsAsFactors = FALSE))
+  } else {
+    NULL
+  }
+  list(challenge = FALSE, has_table = TRUE, no_results = FALSE,
+       rows = rows, n_body_rows = length(body_rows))
+}
+
+# Defensive parser for the same search the airball function runs.
+# Fails loudly (caller maps to available = FALSE) on a bot
+# challenge, a missing table, or runaway pagination; a page with
+# a header-only table or an explicit no-results message is a
+# legitimate empty result.
+fetch_injuries_parser <- function(nickname, from, to) {
+  if (!requireNamespace("httr2", quietly = TRUE) ||
+      !requireNamespace("xml2", quietly = TRUE)) {
+    stop("httr2/xml2 not available for the injury parser.",
+         call. = FALSE)
+  }
+  started <- Sys.time()
+  pages <- list()
+  start <- 0L
+  repeat {
+    req <- httr2::request(injury_search_url(nickname, from, to, start))
+    req <- httr2::req_headers(
+      req, `User-Agent` = paste0(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ",
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) ",
+        "Version/17.4 Safari/605.1.15"))
+    req <- httr2::req_timeout(req, 10)
+    resp <- httr2::req_perform(req)
+    if (httr2::resp_status(resp) != 200L) {
+      stop(sprintf("prosportstransactions.com returned HTTP %d.",
+                   httr2::resp_status(resp)), call. = FALSE)
+    }
+    page <- parse_injury_page(httr2::resp_body_string(resp))
+    if (page$challenge) {
+      stop(paste0("prosportstransactions.com served a bot-challenge ",
+                  "page to the API server, so injury transactions ",
+                  "cannot be read from this source right now."),
+           call. = FALSE)
+    }
+    if (!page$has_table) {
+      if (!length(pages) && page$no_results) {
+        return(empty_injury_rows())
+      }
+      stop(paste0("prosportstransactions.com response had no ",
+                  "transaction table (layout change or block)."),
+           call. = FALSE)
+    }
+    if (!is.null(page$rows)) {
+      pages[[length(pages) + 1L]] <- page$rows
+    }
+    if (page$n_body_rows < 25L) break
+    start <- start + 25L
+    if (start > 25L * 24L) {
+      stop("Injury transaction pagination exceeded 25 pages; ",
+           "refusing a partial result.", call. = FALSE)
+    }
+    if (as.numeric(difftime(Sys.time(), started, units = "secs")) > 40) {
+      stop("Injury transaction fetch timed out; refusing a ",
+           "partial result.", call. = FALSE)
+    }
+    Sys.sleep(0.2)
+  }
+  if (!length(pages)) return(empty_injury_rows())
+  do.call(rbind, pages)
+}
+
+# Fetch injury transactions for a team window, with the 120-day
+# lookback. Never errors: failure is available = FALSE + note.
+fetch_injury_transactions <- function(team, window_start, window_end,
+                                      request_id) {
+  nickname <- unname(TEAM_NICKNAMES[team] %||% team)
+  fetch_from <- window_start - 120L
+  fetch_to <- window_end
+  key <- paste(team, fetch_from, fetch_to)
+  hit <- .injury_cache[[key]]
+  if (!is.null(hit) &&
+      as.numeric(difftime(Sys.time(), hit$loaded_at,
+                          units = "secs")) < hit$ttl) {
+    return(hit$value)
+  }
+  message("airball_api: fetching injury transactions for ", team,
+          " (", fetch_from, " to ", fetch_to, ", request ",
+          request_id, ")")
+  result <- tryCatch({
+    raw <- NULL
+    via <- NULL
+    if (requireNamespace("airball", quietly = TRUE)) {
+      # nba_injuries() has no timeout of its own and swallows
+      # errors into NA; bound it and validate the shape.
+      setTimeLimit(elapsed = 30, transient = TRUE)
+      raw <- tryCatch(
+        airball::nba_injuries(
+          start_date = format(fetch_from, "%Y-%m-%d"),
+          end_date = format(fetch_to, "%Y-%m-%d"),
+          team = nickname),
+        error = function(e) NULL)
+      setTimeLimit(elapsed = Inf, transient = FALSE)
+      if (is.data.frame(raw) &&
+          all(c("date", "team", "acquired", "relinquished",
+                "notes") %in% tolower(names(raw)))) {
+        via <- "airball::nba_injuries"
+      } else {
+        raw <- NULL
+      }
+    }
+    if (is.null(raw)) {
+      raw <- fetch_injuries_parser(nickname, fetch_from, fetch_to)
+      via <- "API parser fallback"
+    }
+    rows <- parse_injury_rows(raw)
+    latest <- if (nrow(rows)) max(rows$date) else as.Date(NA)
+    list(
+      available = TRUE, rows = rows, via = via,
+      fetch_from = fetch_from, fetch_to = fetch_to,
+      latest_event_date = latest,
+      note = sprintf(
+        paste0("Injury transactions for the %s, %s to %s ",
+               "(includes a 120-day lookback before the window ",
+               "for injuries still ongoing at the window start); ",
+               "%d transaction(s) returned%s."),
+        nickname, format(fetch_from, "%Y-%m-%d"),
+        format(fetch_to, "%Y-%m-%d"), nrow(rows),
+        if (is.na(latest)) ""
+        else sprintf(", latest dated %s",
+                     format(latest, "%Y-%m-%d"))))
+  }, error = function(e) {
+    setTimeLimit(elapsed = Inf, transient = FALSE)
+    list(
+      available = FALSE, rows = empty_injury_rows(), via = NA_character_,
+      fetch_from = fetch_from, fetch_to = fetch_to,
+      latest_event_date = as.Date(NA),
+      note = paste0("Injury data unavailable: ",
+                    conditionMessage(e),
+                    " Empty player injury lists mean unknown, ",
+                    "not no injuries."))
+  })
+  message("airball_api: injury transactions for ", team,
+          if (result$available) {
+            sprintf(" ready (%d rows via %s)", nrow(result$rows),
+                    result$via)
+          } else {
+            paste0(" unavailable: ", result$note)
+          })
+  .injury_cache[[key]] <- list(
+    value = result, loaded_at = Sys.time(),
+    ttl = if (result$available) 6 * 3600 else 30 * 60)
+  result
+}
+
+injuries_payload_block <- function(injuries_loaded, window_start,
+                                   window_end) {
+  if (is.null(injuries_loaded)) {
+    injuries_loaded <- list(
+      available = FALSE, rows = empty_injury_rows(),
+      via = NA_character_, fetch_from = window_start - 120L,
+      fetch_to = window_end, latest_event_date = as.Date(NA),
+      note = paste0("Injury data was not fetched for this ",
+                    "response. Empty player injury lists mean ",
+                    "unknown, not no injuries."))
+  }
+  source <- if (isTRUE(injuries_loaded$available) &&
+                identical(injuries_loaded$via,
+                          "API parser fallback")) {
+    paste0("prosportstransactions.com (API parser fallback; ",
+           "airball nba_injuries returned no data)")
+  } else {
+    "prosportstransactions.com via airball nba_injuries"
+  }
+  list(
+    source = source,
+    coverage = list(
+      from = format(injuries_loaded$fetch_from, "%Y-%m-%d"),
+      to = format(injuries_loaded$fetch_to, "%Y-%m-%d"),
+      available = isTRUE(injuries_loaded$available),
+      note = injuries_loaded$note,
+      via = chr_or_null(injuries_loaded$via) %||% NA_character_,
+      events_returned = as.integer(nrow(injuries_loaded$rows)),
+      latest_event_date = chr_or_null(format(
+        injuries_loaded$latest_event_date, "%Y-%m-%d")) %||%
+        NA_character_),
+    caveats = list(
+      "Injury transactions as reported by the source, not medical records. Descriptions are the source notes verbatim; type and status (DTD, IL, out_for_season) are parsed from those notes.",
+      "Events are matched to players by normalised name (accents, punctuation and suffixes stripped). Unmatched transactions are not shown, and no event does not mean a player was healthy.",
+      "An injury placed before the window with no activation before the window start is included and marked ongoing_at_window_start. Personal-reason transactions reported by the source are included as type other.",
+      "If coverage.available is false, injury status for this window is unknown; do not read empty injury lists as no injuries."
+    ))
+}
+
+# Per-player injury events overlapping the window: every matched
+# event inside the window, plus the latest pre-window placed_on_il
+# with no activation/return before the window start.
+player_injury_events <- function(events, player_name, window_start,
+                                 window_end) {
+  if (is.null(events) || !nrow(events)) return(list())
+  norm <- normalize_player_name(player_name)
+  if (is.na(norm) || !nzchar(norm)) return(list())
+  mine <- events[which(events$name_acquired == norm |
+                         events$name_relinquished == norm), ]
+  if (!nrow(mine)) return(list())
+  in_window <- mine$date >= window_start & mine$date <= window_end
+  keep <- in_window
+  ongoing <- rep(FALSE, nrow(mine))
+  pre_placed <- which(mine$date < window_start &
+                        mine$type == "placed_on_il")
+  if (length(pre_placed)) {
+    latest <- pre_placed[which.max(mine$date[pre_placed])]
+    activated_after <- any(
+      mine$type %in% c("activated", "returned") &
+        mine$date > mine$date[latest] & mine$date < window_start)
+    if (!activated_after) {
+      keep[latest] <- TRUE
+      ongoing[latest] <- TRUE
+    }
+  }
+  mine <- mine[keep, ]
+  ongoing <- ongoing[keep]
+  if (!nrow(mine)) return(list())
+  type_rank <- match(mine$type, c("placed_on_il", "injury_dtd",
+                                  "other", "returned", "activated"))
+  ord <- order(mine$date, type_rank)
+  mine <- mine[ord, ]
+  ongoing <- ongoing[ord]
+  lapply(seq_len(nrow(mine)), function(i) {
+    list(date = format(mine$date[i], "%Y-%m-%d"),
+         type = mine$type[i],
+         description = chr_or_null(mine$notes[i]) %||% NA_character_,
+         status = mine$status[i],
+         team_nickname = chr_or_null(mine$team_nickname[i]) %||%
+           NA_character_,
+         ongoing_at_window_start = ongoing[i])
+  })
+}
+
+# Classify + name-normalise fetched rows once for the roster.
+prepare_injury_events <- function(injuries_loaded) {
+  if (is.null(injuries_loaded) || !isTRUE(injuries_loaded$available) ||
+      !nrow(injuries_loaded$rows)) {
+    return(NULL)
+  }
+  rows <- injuries_loaded$rows
+  classified <- lapply(rows$notes, classify_injury_event)
+  data.frame(
+    date = rows$date,
+    type = vapply(classified, `[[`, "", "type"),
+    status = vapply(classified, function(x) x$status, character(1)),
+    notes = rows$notes,
+    team_nickname = rows$team_nickname,
+    name_acquired = normalize_player_name(rows$acquired),
+    name_relinquished = normalize_player_name(rows$relinquished),
+    stringsAsFactors = FALSE)
 }
