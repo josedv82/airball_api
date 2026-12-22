@@ -12,7 +12,9 @@ Imports:
     plumber,
     airball (>= 2.0.0),
     dplyr,
-    jsonlite
+    httr2,
+    jsonlite,
+    xml2
 Suggests:
     testthat (>= 3.0.0),
     withr

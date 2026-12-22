@@ -254,3 +254,120 @@ test_that("bulk players road-trip: sorting, nulls, rest and travel", {
   expect_true(any(grepl("DNP does not mean he did not travel",
                         unlist(d$caveats), fixed = TRUE)))
 })
+
+test_that("bulk payload injuries: overlap, ongoing, classification", {
+  feats <- data.frame(
+    team_tricode = "LAL",
+    Date = as.Date("2026-12-08"),
+    tipoff_utc = as.POSIXct("2026-12-09 03:00", tz = "UTC"),
+    Latitude = 34.04, Longitude = -118.27,
+    Distance_direct_km = 100, `Shift (hrs)` = 0, Rest = 1,
+    rest_reason = NA_character_,
+    check.names = FALSE, stringsAsFactors = FALSE)
+  logs <- data.frame(
+    player_id = c("1", "2", "3", "4"),
+    player = c("Alpha", "Bravo", "Charlie", "Delta"),
+    team = "LAL", game_id_nba = NA_character_,
+    game_date = as.Date("2026-12-08"),
+    minutes = c(30, 25, 20, 10), points = NA_real_,
+    stringsAsFactors = FALSE)
+  loaded <- list(logs = logs, source_snapshot_id = "synthetic",
+                 logs_through = as.Date("2026-12-11"))
+  injury_rows <- parse_injury_rows(data.frame(
+    Date = c("2026-11-20", "2026-11-25", "2026-12-10",
+             "2026-12-09", "2026-12-09"),
+    Team = "Lakers",
+    Acquired = c("", "", "Bravo", "", ""),
+    Relinquished = c("Alpha Jr.", "Bravo", "", "Charlie",
+                     "Nobody Rostered"),
+    Notes = c("placed on IL with sprained right ankle",
+              "placed on IL with hip injury",
+              "activated from IL",
+              "hip injury (DTD)",
+              "placed on IL with knee injury"),
+    stringsAsFactors = FALSE))
+  injuries <- list(
+    available = TRUE, rows = injury_rows,
+    via = "airball::nba_injuries",
+    fetch_from = as.Date("2026-08-10"),
+    fetch_to = as.Date("2026-12-14"),
+    latest_event_date = max(injury_rows$date),
+    note = "synthetic")
+  d <- players_road_trip_payload(
+    feats, loaded, "LAL", as.Date("2026-12-08"), 7L,
+    v1_meta("req_test", "synthetic"), injuries)$data
+  expect_true(d$injuries$coverage$available)
+  expect_equal(d$injuries$coverage$from, "2026-08-10")
+  expect_equal(d$injuries$source,
+               "prosportstransactions.com via airball nba_injuries")
+  by_name <- stats::setNames(d$players,
+                             vapply(d$players, `[[`, "", "player"))
+  # Placed before the window, never activated: ongoing, included.
+  expect_equal(length(by_name$Alpha$injuries), 1L)
+  expect_equal(by_name$Alpha$injuries[[1]]$type, "placed_on_il")
+  expect_equal(by_name$Alpha$injuries[[1]]$status, "IL")
+  expect_true(by_name$Alpha$injuries[[1]]$ongoing_at_window_start)
+  # Placed before, activated inside: both, in date order.
+  expect_equal(vapply(by_name$Bravo$injuries, `[[`, "", "type"),
+               c("placed_on_il", "activated"))
+  expect_true(by_name$Bravo$injuries[[1]]$ongoing_at_window_start)
+  expect_false(by_name$Bravo$injuries[[2]]$ongoing_at_window_start)
+  expect_true(is.na(by_name$Bravo$injuries[[2]]$status))
+  # DTD inside the window.
+  expect_equal(by_name$Charlie$injuries[[1]]$type, "injury_dtd")
+  expect_equal(by_name$Charlie$injuries[[1]]$status, "DTD")
+  # No events: empty list, and the unmatched transaction is dropped.
+  expect_equal(length(by_name$Delta$injuries), 0L)
+
+  # Unavailable source: explicit flag, empty lists, never "none".
+  injuries$available <- FALSE
+  injuries$rows <- empty_injury_rows()
+  d2 <- players_road_trip_payload(
+    feats, loaded, "LAL", as.Date("2026-12-08"), 7L,
+    v1_meta("req_test", "synthetic"), injuries)$data
+  expect_false(d2$injuries$coverage$available)
+  expect_true(all(vapply(d2$players,
+                         function(p) length(p$injuries) == 0L, TRUE)))
+  json <- jsonlite::toJSON(d2, auto_unbox = TRUE, na = "null")
+  expect_true(grepl('"injuries":[]', json, fixed = TRUE))
+})
+
+test_that("injury name normalisation and classification", {
+  expect_equal(normalize_player_name("Nikola Jokić"), "nikola jokic")
+  expect_equal(normalize_player_name("• Gary Payton II"),
+               "gary payton")
+  expect_equal(normalize_player_name("Dončić, Luka"), "luka doncic")
+  expect_equal(classify_injury_event(
+    "placed on IL with torn ACL; out for season")$status,
+    "out_for_season")
+  expect_equal(classify_injury_event("missed game, personal")$type,
+               "other")
+})
+
+test_that("injury page parser reads the datatable and spots blocks", {
+  html <- paste0(
+    "<html><body><table class='datatable'>",
+    "<tr><th>Date</th><th>Team</th><th>Acquired</th>",
+    "<th>Relinquished</th><th>Notes</th></tr>",
+    "<tr><td>2026-12-01</td><td>Nuggets</td><td></td>",
+    "<td>• Nikola Jokic</td>",
+    "<td>placed on IL with sprained right ankle</td></tr>",
+    "<tr><td>2026-12-15</td><td>Nuggets</td>",
+    "<td>• Nikola Jokic</td><td></td>",
+    "<td>activated from IL</td></tr>",
+    "</table></body></html>")
+  page <- parse_injury_page(html)
+  expect_true(page$has_table)
+  expect_equal(page$n_body_rows, 2L)
+  rows <- parse_injury_rows(page$rows)
+  expect_equal(nrow(rows), 2L)
+  expect_equal(rows$relinquished[1], "Nikola Jokic")
+  expect_equal(normalize_player_name(rows$relinquished[1]),
+               normalize_player_name("Nikola Jokić"))
+  blocked <- parse_injury_page(
+    "<html><head><title>One moment, please...</title></head></html>")
+  expect_true(blocked$challenge)
+  empty <- parse_injury_page(
+    "<html><body>No results found.</body></html>")
+  expect_true(empty$no_results)
+})

@@ -40,7 +40,13 @@ Click a link, or call it from code. Everything comes back as JSON.
   and travel per player, sorted by minutes in the window. Same
   `?from=` and `?days=` as the team route. Games after the logs
   run out are unknown, not games sat, and the response says how
-  far the logs go (`logs_through`).
+  far the logs go (`logs_through`). Each player also carries an
+  `injuries` list for the window (placed on the injured list,
+  day-to-day, activated, and so on, with the source note as
+  written), and `data.injuries.coverage` says whether that source
+  could actually be read. If it could not, the lists are empty
+  and `available` is false. Empty means unknown there, not
+  nobody hurt.
 - `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
   window: games played against team games, minutes, rest between
   appearances, and travel between venues where he actually played.
