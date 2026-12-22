@@ -583,9 +583,10 @@ feature_dictionary_payload <- function(meta) {
 # --- player section -------------------------------------------------------
 # Roster + player road-trip (PLAYER-SECTION-SPEC, implemented
 # 2026-12-22). Player appearances come from hoopR player game logs
-# (load_nba_stats_player_game_logs, end-year season convention:
-# 2027 = 2026-27). airball::nba_player_travel() is not used here: it
-# passes start-year seasons to that loader and maps minutes from
+# (load_nba_stats_player_game_logs; verified live 2026-12-22 that
+# this loader takes start-year seasons, 2026 = 2026-27, unlike the
+# ESPN schedule loader's end-year convention).
+# airball::nba_player_travel() is not used here: it maps minutes from
 # "minutes"/"MIN" while the release column is "min", so it cannot be
 # trusted for the current season until fixed upstream. This loader
 # maps defensively and fails loudly with the columns present.
@@ -686,9 +687,11 @@ load_player_logs <- function(season, request_id) {
       }
       loader <- getExportedValue("hoopR",
                                  "load_nba_stats_player_game_logs")
-      # End-year convention (2027 = 2026-27), as documented for the
-      # hoopR release assets.
-      raw <- loader(seasons = as.integer(season) + 1L)
+      # Start-year convention for this loader, verified live
+      # 2026-12-22: seasons=2026 returned 2026-27 logs through
+      # 2026-12-20; seasons=2027 errored in hoopR's own check
+      # (most_recent_nba_stats_season() == 2026).
+      raw <- loader(seasons = as.integer(season))
       logs <- map_player_logs(as.data.frame(raw))
       list(logs = logs,
            source_snapshot_id = paste0(
