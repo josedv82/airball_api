@@ -1,44 +1,29 @@
-FROM rocker/r-ver:4.2.1
+FROM rocker/r-ver:4.4.2
 
-# Install system dependencies required by various R packages
+# System deps for httr2/jsonlite/xml2 only. GDAL/GEOS/udunits were for
+# the pre-2.0.0 airball geospatial stack (maps/lutz) and are gone.
 RUN apt-get update && apt-get install -y \
     libcurl4-openssl-dev \
     libssl-dev \
     libxml2-dev \
     libsodium-dev \
-    libgdal-dev \
-    libproj-dev \
-    libgeos-dev \
     libfontconfig1-dev \
-    libudunits2-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Set GitHub PAT as an environment variable (Render: set GITHUB_PAT in Environment tab)
 ARG GITHUB_PAT
 ENV GITHUB_PAT=${GITHUB_PAT}
 
-# Install 'remotes' and 'plumber' from CRAN, with authentication for GitHub requests
-RUN R -e 'Sys.setenv(GITHUB_PAT=Sys.getenv("GITHUB_PAT")); install.packages(c("remotes", "plumber"), repos="https://cran.r-project.org")'
+RUN R -e 'install.packages(c("remotes", "plumber"), repos="https://cran.r-project.org")'
 
-# Force-install nbastatR from GitHub before installing other deps
-RUN R -e 'Sys.setenv(GITHUB_PAT=Sys.getenv("GITHUB_PAT")); remotes::install_github("abresler/nbastatR", force=TRUE)'
-
-# Set the working directory
 WORKDIR /app
-
-# Copy your project files into the image
 COPY . /app
 
-# Install the R dependencies from DESCRIPTION
+# airball is installed from master via DESCRIPTION Remotes;
+# meta.airball_version in every response records what served it.
+# hoopR (airball Suggests) must be present for the default
+# schedule source, so install it explicitly.
+RUN R -e 'install.packages("hoopR", repos="https://cran.r-project.org")'
 RUN R -e 'remotes::install_deps(dependencies=TRUE, repos="https://cran.r-project.org")'
 
-# Expose the port that Plumber will use
 EXPOSE 8000
-
-# Run the Plumber API on the dynamically assigned port
 CMD R -e 'pr <- plumber::pr("plumber.R"); pr$run(host="0.0.0.0", port=as.numeric(Sys.getenv("PORT", "8000")))'
-
-
-
-
-
