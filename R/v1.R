@@ -160,6 +160,25 @@ v1_cache_control <- function(season = NULL) {
 # refreshes every 6 hours, past seasons never change. Stale entry
 # is served if a refresh fails, with provenance unchanged.
 .feature_cache <- new.env(parent = emptyenv())
+.warm_state <- new.env(parent = emptyenv())
+.warm_state$warming <- FALSE
+.warm_state$last_warm_at <- NULL
+.warm_state$last_warm_error <- NULL
+
+# Additive health signal: is the season data cached, and is a
+# startup warm in flight? Lets clients (and the report loader)
+# explain a slow first request instead of guessing.
+cache_status <- function(season = airball_current_season()) {
+  key <- as.character(season)
+  list(
+    season = as.integer(season),
+    warming = isTRUE(.warm_state$warming),
+    schedule_cached = !is.null(.feature_cache[[key]]),
+    player_logs_cached = !is.null(.player_cache[[key]]),
+    last_warm_at = .warm_state$last_warm_at,
+    last_warm_error = .warm_state$last_warm_error
+  )
+}
 
 load_feature_table <- function(season, request_id) {
   fixture <- Sys.getenv("AIRBALL_API_FIXTURE", "")
@@ -172,6 +191,9 @@ load_feature_table <- function(season, request_id) {
       return(hit$value)
     }
   }
+  message("airball_api: loading schedule features for season ",
+          season, " (request ", request_id, ")")
+  load_started <- Sys.time()
   result <- tryCatch({
     if (nzchar(fixture)) {
       text <- paste(readLines(fixture, warn = FALSE), collapse = "\n")
@@ -202,6 +224,11 @@ load_feature_table <- function(season, request_id) {
                                    upstream_message =
                                      conditionMessage(result))))
   }
+  message("airball_api: schedule features ready for season ",
+          season, " in ",
+          round(as.numeric(difftime(Sys.time(), load_started,
+                                    units = "secs")), 1),
+          "s; snapshot ", result$source_snapshot_id %||% "none")
   result$venue_table_version <-
     attr(result$features, "venue_table_version") %||% NULL
   if (!nzchar(fixture)) {
@@ -675,6 +702,9 @@ load_player_logs <- function(season, request_id) {
       return(hit$value)
     }
   }
+  message("airball_api: loading player game logs for season ",
+          season, " (request ", request_id, ")")
+  load_started <- Sys.time()
   result <- tryCatch({
     if (nzchar(fixture)) {
       raw <- jsonlite::fromJSON(fixture)
@@ -708,6 +738,12 @@ load_player_logs <- function(season, request_id) {
                     details = list(upstream_message =
                                      conditionMessage(result))))
   }
+  message("airball_api: player logs ready for season ", season,
+          " in ",
+          round(as.numeric(difftime(Sys.time(), load_started,
+                                    units = "secs")), 1),
+          "s; ", nrow(result$logs), " rows through ",
+          result$logs_through)
   if (!nzchar(fixture)) {
     .player_cache[[as.character(season)]] <-
       list(value = result, loaded_at = Sys.time())
