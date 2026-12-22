@@ -85,11 +85,6 @@ Part of a small open-source suite I maintain:
 Data via [hoopR](https://hoopr.sportsdataverse.org/)
 (SportsDataverse), with an NBA CDN option inside airball.
 
-I am VP, Performance and Technology at Blue Crow Sports Group,
-previously Head of Sport Science for the Houston Astros. I do not
-work in the NBA; this is public portfolio work on performance
-systems, data and processes.
-
 ## Run your own
 
 ```bash
