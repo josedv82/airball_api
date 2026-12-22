@@ -1357,9 +1357,11 @@ fetch_injuries_parser <- function(nickname, from, to) {
         "AppleWebKit/605.1.15 (KHTML, like Gecko) ",
         "Version/17.4 Safari/605.1.15"))
     req <- httr2::req_timeout(req, 10)
+    req <- httr2::req_error(req, is_error = function(resp) FALSE)
     resp <- httr2::req_perform(req)
     if (httr2::resp_status(resp) != 200L) {
-      stop(sprintf("prosportstransactions.com returned HTTP %d.",
+      stop(sprintf(paste0("prosportstransactions.com returned ",
+                          "HTTP %d (blocked)."),
                    httr2::resp_status(resp)), call. = FALSE)
     }
     page <- parse_injury_page(httr2::resp_body_string(resp))
@@ -1457,12 +1459,43 @@ fetch_injury_transactions <- function(team, window_start, window_end,
                      format(latest, "%Y-%m-%d"))))
   }, error = function(e) {
     setTimeLimit(elapsed = Inf, transient = FALSE)
+    pst_error <- conditionMessage(e)
+    # ESPN current-injuries fallback, current/near-term windows
+    # only: a current snapshot must never be presented as the
+    # injury history of a past period.
+    today <- Sys.Date()
+    if (window_end >= today - 3L && window_start <= today + 14L) {
+      espn <- tryCatch(fetch_injuries_espn(team),
+                       error = function(e2) e2)
+      if (!inherits(espn, "error")) {
+        latest <- if (nrow(espn$rows)) max(espn$rows$date)
+                  else as.Date(NA)
+        return(list(
+          available = TRUE, rows = espn$rows, events = espn$events,
+          via = "ESPN core API fallback",
+          fetch_from = fetch_from, fetch_to = fetch_to,
+          latest_event_date = latest,
+          note = sprintf(
+            paste0("prosportstransactions.com could not be read ",
+                   "(%s), so this is ESPN's current injury list ",
+                   "for the %s instead: a current snapshot with ",
+                   "last-update dates, not a transaction history ",
+                   "for the whole period. Injuries that resolved ",
+                   "before today may be missing; %d current ",
+                   "injury record(s)%s."),
+            pst_error, nickname, nrow(espn$rows),
+            if (is.na(latest)) ""
+            else sprintf(", latest update %s",
+                         format(latest, "%Y-%m-%d")))))
+      }
+      pst_error <- paste0(pst_error, " ESPN fallback also failed: ",
+                          conditionMessage(espn))
+    }
     list(
       available = FALSE, rows = empty_injury_rows(), via = NA_character_,
       fetch_from = fetch_from, fetch_to = fetch_to,
       latest_event_date = as.Date(NA),
-      note = paste0("Injury data unavailable: ",
-                    conditionMessage(e),
+      note = paste0("Injury data unavailable: ", pst_error,
                     " Empty player injury lists mean unknown, ",
                     "not no injuries."))
   })
@@ -1475,7 +1508,10 @@ fetch_injury_transactions <- function(team, window_start, window_end,
           })
   .injury_cache[[key]] <- list(
     value = result, loaded_at = Sys.time(),
-    ttl = if (result$available) 6 * 3600 else 30 * 60)
+    ttl = if (!result$available) 30 * 60
+          else if (identical(result$via, "ESPN core API fallback"))
+            3600
+          else 6 * 3600)
   result
 }
 
@@ -1491,6 +1527,11 @@ injuries_payload_block <- function(injuries_loaded, window_start,
                     "unknown, not no injuries."))
   }
   source <- if (isTRUE(injuries_loaded$available) &&
+                identical(injuries_loaded$via,
+                          "ESPN core API fallback")) {
+    paste0("ESPN current injuries (prosportstransactions.com ",
+           "unavailable)")
+  } else if (isTRUE(injuries_loaded$available) &&
                 identical(injuries_loaded$via,
                           "API parser fallback")) {
     paste0("prosportstransactions.com (API parser fallback; ",
@@ -1533,7 +1574,8 @@ player_injury_events <- function(events, player_name, window_start,
   keep <- in_window
   ongoing <- rep(FALSE, nrow(mine))
   pre_placed <- which(mine$date < window_start &
-                        mine$type == "placed_on_il")
+                        (mine$type == "placed_on_il" |
+                           mine$ongoing_candidate))
   if (length(pre_placed)) {
     latest <- pre_placed[which.max(mine$date[pre_placed])]
     activated_after <- any(
@@ -1565,8 +1607,14 @@ player_injury_events <- function(events, player_name, window_start,
 
 # Classify + name-normalise fetched rows once for the roster.
 prepare_injury_events <- function(injuries_loaded) {
-  if (is.null(injuries_loaded) || !isTRUE(injuries_loaded$available) ||
-      !nrow(injuries_loaded$rows)) {
+  if (is.null(injuries_loaded) ||
+      !isTRUE(injuries_loaded$available)) {
+    return(NULL)
+  }
+  if (!is.null(injuries_loaded$events)) {
+    return(injuries_loaded$events)
+  }
+  if (!nrow(injuries_loaded$rows)) {
     return(NULL)
   }
   rows <- injuries_loaded$rows
@@ -1579,5 +1627,112 @@ prepare_injury_events <- function(injuries_loaded) {
     team_nickname = rows$team_nickname,
     name_acquired = normalize_player_name(rows$acquired),
     name_relinquished = normalize_player_name(rows$relinquished),
+    ongoing_candidate = FALSE,
     stringsAsFactors = FALSE)
+}
+
+# ESPN current-injuries fallback. prosportstransactions.com
+# blocks the API server outright (HTTP 403 from Render, bot
+# challenge elsewhere, verified 2026-12-22), so without a fallback
+# the injury lists would always be empty in production. ESPN's
+# public core API serves each team's current injury list with
+# last-update dates. That is a current snapshot, not a
+# transaction history: it is only used when the window is
+# current or near-term, the source is labelled as ESPN in the
+# payload, and the coverage note says resolved injuries may be
+# missing. Historical windows keep the honest unavailable flag.
+ESPN_TEAM_IDS <- c(
+  ATL = 1L, BOS = 2L, NOP = 3L, CHI = 4L, CLE = 5L, DAL = 6L,
+  DEN = 7L, DET = 8L, GSW = 9L, HOU = 10L, IND = 11L, LAC = 12L,
+  LAL = 13L, MIA = 14L, MIL = 15L, MIN = 16L, BKN = 17L,
+  NYK = 18L, ORL = 19L, PHI = 20L, PHX = 21L, POR = 22L,
+  SAC = 23L, SAS = 24L, OKC = 25L, UTA = 26L, WAS = 27L,
+  TOR = 28L, MEM = 29L, CHA = 30L)
+
+espn_injury_type_status <- function(status) {
+  s <- tolower(status %||% "")
+  if (grepl("day.to.day|dtd", s)) {
+    list(type = "injury_dtd", status = "DTD")
+  } else if (grepl("out for (the )?season", s)) {
+    list(type = "other", status = "out_for_season")
+  } else {
+    list(type = "other", status = NA_character_)
+  }
+}
+
+espn_get_json <- function(url) {
+  req <- httr2::request(url)
+  req <- httr2::req_headers(req, `User-Agent` = "airball-api/1.0")
+  req <- httr2::req_timeout(req, 10)
+  req <- httr2::req_error(req, is_error = function(resp) FALSE)
+  resp <- httr2::req_perform(req)
+  if (httr2::resp_status(resp) != 200L) {
+    stop(sprintf("ESPN injuries API returned HTTP %d.",
+                 httr2::resp_status(resp)), call. = FALSE)
+  }
+  jsonlite::fromJSON(httr2::resp_body_string(resp),
+                     simplifyVector = FALSE)
+}
+
+# Returns list(rows, events): rows in the transaction shape for
+# counts/latest date, events pre-classified for the payload.
+fetch_injuries_espn <- function(team) {
+  team_id <- ESPN_TEAM_IDS[[team]]
+  if (is.null(team_id)) {
+    stop("No ESPN team id for ", team, ".", call. = FALSE)
+  }
+  index <- espn_get_json(sprintf(
+    paste0("https://sports.core.api.espn.com/v2/sports/basketball/",
+           "leagues/nba/teams/%d/injuries?limit=50"), team_id))
+  refs <- vapply(index$items %||% list(),
+                 function(x) x[["$ref"]] %||% NA_character_,
+                 character(1))
+  refs <- refs[!is.na(refs)]
+  if (length(refs) > 25L) refs <- refs[seq_len(25L)]
+  started <- Sys.time()
+  events <- list()
+  for (ref in refs) {
+    if (as.numeric(difftime(Sys.time(), started,
+                            units = "secs")) > 30) {
+      stop("ESPN injuries fetch timed out.", call. = FALSE)
+    }
+    inj <- espn_get_json(ref)
+    athlete <- espn_get_json(inj$athlete[["$ref"]])
+    name <- athlete$displayName %||% athlete$fullName %||%
+      NA_character_
+    if (is.na(name)) next
+    ts <- espn_injury_type_status(inj$status)
+    description <- inj$longComment %||% inj$shortComment %||%
+      NA_character_
+    events[[length(events) + 1L]] <- data.frame(
+      date = as.Date(substr(inj$date %||% "", 1, 10)),
+      type = ts$type,
+      status = ts$status,
+      notes = description,
+      team_nickname = unname(TEAM_NICKNAMES[team]),
+      name_acquired = NA_character_,
+      name_relinquished = normalize_player_name(name),
+      ongoing_candidate = TRUE,
+      stringsAsFactors = FALSE)
+  }
+  events_df <- if (length(events)) {
+    do.call(rbind, events)
+  } else {
+    data.frame(date = as.Date(character(0)), type = character(0),
+               status = character(0), notes = character(0),
+               team_nickname = character(0),
+               name_acquired = character(0),
+               name_relinquished = character(0),
+               ongoing_candidate = logical(0),
+               stringsAsFactors = FALSE)
+  }
+  events_df <- events_df[!is.na(events_df$date), ]
+  rows <- data.frame(
+    date = events_df$date,
+    team_nickname = events_df$team_nickname,
+    acquired = NA_character_,
+    relinquished = events_df$name_relinquished,
+    notes = events_df$notes,
+    stringsAsFactors = FALSE)
+  list(rows = rows, events = events_df)
 }

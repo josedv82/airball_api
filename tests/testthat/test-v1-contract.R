@@ -371,3 +371,28 @@ test_that("injury page parser reads the datatable and spots blocks", {
     "<html><body>No results found.</body></html>")
   expect_true(empty$no_results)
 })
+
+test_that("ESPN fallback events: ongoing candidate and status map", {
+  expect_equal(espn_injury_type_status("Day-To-Day")$type,
+               "injury_dtd")
+  expect_equal(espn_injury_type_status("Out")$type, "other")
+  expect_true(is.na(espn_injury_type_status("Out")$status))
+  events <- data.frame(
+    date = as.Date("2026-12-21"), type = "other",
+    status = NA_character_,
+    notes = "Brazile (thumb) is out.",
+    team_nickname = "Nuggets", name_acquired = NA_character_,
+    name_relinquished = "trevon brazile",
+    ongoing_candidate = TRUE, stringsAsFactors = FALSE)
+  # Window starting after the ESPN update: still shown, ongoing.
+  got <- player_injury_events(events, "Trevon Brazile",
+                              as.Date("2026-12-22"),
+                              as.Date("2027-01-04"))
+  expect_equal(length(got), 1L)
+  expect_true(got[[1]]$ongoing_at_window_start)
+  # Window that ended before the update: not shown.
+  got2 <- player_injury_events(events, "Trevon Brazile",
+                               as.Date("2026-12-01"),
+                               as.Date("2026-12-07"))
+  expect_equal(length(got2), 0L)
+})
