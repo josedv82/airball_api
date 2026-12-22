@@ -182,3 +182,75 @@ test_that("fallback rows (game_id_nba NA) keep identity and opponent rest", {
   expect_equal(display_game_id("0022600123", "e1"), "0022600123")
   expect_null(display_game_id(NA, NA))
 })
+
+test_that("bulk players road-trip: sorting, nulls, rest and travel", {
+  # LAL window games 8/9/11 Dec 2026 (venue-local Date; Eastern
+  # dates the same). BOS row is a previous-appearance venue only.
+  feats <- data.frame(
+    team_tricode = c("BOS", "LAL", "LAL", "LAL"),
+    Date = as.Date(c("2026-12-06", "2026-12-08", "2026-12-09",
+                     "2026-12-11")),
+    tipoff_utc = as.POSIXct(c("2026-12-07 00:30", "2026-12-09 03:00",
+                              "2026-12-10 03:00", "2026-12-12 03:00"),
+                            tz = "UTC"),
+    Latitude = c(42.37, 34.04, 33.45, 34.04),
+    Longitude = c(-71.06, -118.27, -112.07, -118.27),
+    Distance_direct_km = c(NA, 100, 500, 200),
+    `Shift (hrs)` = c(NA, 0, 1, -1),
+    Rest = c(2, 1, 0, 1),
+    rest_reason = NA_character_,
+    check.names = FALSE, stringsAsFactors = FALSE)
+  logs <- data.frame(
+    player_id = c("1", "1", "1", "2", "2", "3", "4", "4"),
+    player = c("Alpha", "Alpha", "Alpha", "Bravo", "Bravo",
+               "Charlie", "Delta", "Delta"),
+    team = c("LAL", "LAL", "LAL", "BOS", "LAL", "LAL", "LAL", "LAL"),
+    game_id_nba = NA_character_,
+    game_date = as.Date(c("2026-12-08", "2026-12-09", "2026-12-11",
+                          "2026-12-06", "2026-12-11", "2026-12-01",
+                          "2026-12-01", "2026-12-10")),
+    minutes = c(30, 20, NA, 10, 25, 15, 5, 5),
+    points = NA_real_,
+    stringsAsFactors = FALSE)
+  loaded <- list(logs = logs, source_snapshot_id = "synthetic",
+                 logs_through = as.Date("2026-12-11"))
+  payload <- players_road_trip_payload(
+    feats, loaded, "LAL", as.Date("2026-12-08"), 7L,
+    v1_meta("req_test", "synthetic"))
+  d <- payload$data
+  expect_equal(d$team_summary$team_games, 3L)
+  expect_equal(d$team_summary$team_travel_km, 800)
+  expect_equal(d$team_summary$min_team_rest_days, 0)
+  expect_equal(d$logs_through, "2026-12-11")
+  # Minutes in window desc, nulls last by season minutes desc.
+  expect_equal(vapply(d$players, `[[`, "", "player_id"),
+               c("1", "2", "3", "4"))
+  alpha <- d$players[[1]]
+  expect_equal(alpha$games_played, 3L)
+  expect_equal(alpha$minutes_total, 50)  # NA minutes never 0-filled
+  expect_equal(alpha$minutes_per_game, 16.7)
+  expect_equal(alpha$back_to_backs_played, 1L)
+  expect_equal(alpha$min_player_rest_days, 0)
+  expect_false(alpha$player_travel_incomplete)
+  bravo <- d$players[[2]]
+  expect_equal(bravo$games_played, 1L)
+  expect_equal(bravo$min_player_rest_days, 4)  # since BOS appearance
+  expect_true(bravo$player_travel_km > 4000)   # Boston -> LA leg in
+  charlie <- d$players[[3]]
+  expect_equal(charlie$games_played, 0L)
+  expect_true(is.na(charlie$minutes_total))
+  expect_true(is.na(charlie$minutes_per_game))
+  expect_true(is.na(charlie$min_player_rest_days))
+  expect_equal(charlie$player_travel_km, 0)
+  delta <- d$players[[4]]
+  # Appearance on a date with no matching team game: leg venue
+  # unknown, so travel is null + incomplete, never a partial sum.
+  expect_true(is.na(delta$player_travel_km))
+  expect_true(delta$player_travel_incomplete)
+  json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
+  expect_false(grepl("win_probability", json))
+  # Unknown minutes are a real JSON null, never 0 or {}.
+  expect_true(grepl('"minutes_total": ?null', json))
+  expect_true(any(grepl("DNP does not mean he did not travel",
+                        unlist(d$caveats), fixed = TRUE)))
+})

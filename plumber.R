@@ -156,6 +156,38 @@ function(team, season = NULL, res) {
           paste0("season=", season))
 }
 
+#* All-players road-trip window: one row per player who appeared
+#* for the team this season, sorted by minutes in the window.
+#* Distinct from the single-player route below (one fewer path
+#* segment), so the two do not clash. A DNP does not mean he did
+#* not travel; caveats are in the payload.
+#* @param team 3-letter tricode, e.g. LAL
+#* @param from Window start, YYYY-MM-DD
+#* @param days Window length 7-31 (default 14)
+#* @get /v1/teams/<team>/players/road-trip
+function(team, from = NULL, days = 14, res) {
+  request_id <- new_request_id()
+  team <- validate_team(team, request_id)
+  if (is_v1_error(team)) return(fail(res, team))
+  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+                         "from", request_id)
+  if (is_v1_error(start)) return(fail(res, start))
+  days <- validate_days(days, request_id)
+  if (is_v1_error(days)) return(fail(res, days))
+  season <- airball_current_season(start)
+  loaded <- load_feature_table(season, request_id)
+  if (is_v1_error(loaded)) return(fail(res, loaded))
+  logs <- load_player_logs(season, request_id)
+  if (is_v1_error(logs)) return(fail(res, logs))
+  meta <- v1_meta(request_id, loaded$source_snapshot_id,
+                  loaded$venue_table_version, loaded$is_provisional)
+  respond(res, players_road_trip_payload(loaded$features, logs, team,
+                                         start, days, meta),
+          request_id, season, loaded$source_snapshot_id,
+          paste0("/v1/teams/", team, "/players/road-trip"),
+          paste0("from=", start, "&days=", days))
+}
+
 #* Player road-trip window: appearances, minutes, player rest and
 #* appearance-based travel against the team window. A DNP does not
 #* mean he did not travel; caveats are in the payload.
