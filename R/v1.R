@@ -171,10 +171,13 @@ load_feature_table <- function(season, request_id) {
     }
   }, error = function(e) e)
   if (inherits(result, "error")) {
+    message("load_feature_table failed: ", conditionMessage(result))
     return(v1_error(502, "upstream_unavailable",
                     "Schedule data source failed; retry later.",
                     request_id,
-                    details = list(last_good_snapshot_id = NULL)))
+                    details = list(last_good_snapshot_id = NULL,
+                                   upstream_message =
+                                     conditionMessage(result))))
   }
   result$venue_table_version <-
     attr(result$features, "venue_table_version") %||% NULL
