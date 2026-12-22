@@ -22,8 +22,8 @@ COPY . /app
 # meta.airball_version in every response records what served it.
 # hoopR (airball Suggests) must be present for the default
 # schedule source, so install it explicitly.
-RUN R -e 'install.packages("hoopR", repos="https://cran.r-project.org")'
-RUN R -e 'remotes::install_deps(dependencies=TRUE, repos="https://cran.r-project.org")'
+RUN R -e 'install.packages("hoopR", dependencies=TRUE, repos="https://cran.r-project.org"); if (!requireNamespace("hoopR", quietly=TRUE)) stop("hoopR failed to install")'
+RUN R -e 'remotes::install_deps(dependencies=TRUE, repos="https://cran.r-project.org"); if (!requireNamespace("airball", quietly=TRUE)) stop("airball failed to install")'
 
 EXPOSE 8000
 CMD R -e 'pr <- plumber::pr("plumber.R"); pr$run(host="0.0.0.0", port=as.numeric(Sys.getenv("PORT", "8000")))'
