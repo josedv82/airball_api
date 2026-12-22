@@ -1,16 +1,29 @@
 Package: myapi
 Type: Package
 Title: Airball API
-Version: 0.1.0
+Version: 0.3.0
+Authors@R: person(given = "Jose", family = "Fernandez",
+    role = c("aut", "cre"),
+    email = "40781886+josedv82@users.noreply.github.com")
+Maintainer: Jose Fernandez <40781886+josedv82@users.noreply.github.com>
 Remotes:
-    josedv82/airball,
-    abresler/nbastatR
+    josedv82/airball
 Imports:
     plumber,
-    airball,
-    nbastatR,
-    dplyr
+    airball (>= 2.0.0),
+    dplyr,
+    jsonlite
+Suggests:
+    testthat (>= 3.0.0),
+    withr
 Description: NBA Schedule and Travel API powered by Airball.
+    /v1 routes (health, road-trip, travel, density, features) implement
+    the suite data contract: structured errors, null-not-sentinel,
+    provenance meta, ETag caching. Legacy unversioned routes preserved.
+    nbastatR removed: airball >= 2.0.0 reads the current season and
+    history via hoopR (Suggests), with the NBA CDN fetcher opt-in.
+    Legacy unversioned routes run on airball 2.0.0 semantics
+    (accepted 2026-12-22; no frozen legacy behaviour).
 License: MIT
 Encoding: UTF-8
 LazyData: true
