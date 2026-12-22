@@ -33,15 +33,21 @@ function(pr) {
       Sys.getenv("AIRBALL_API_WARM", "1") != "0" &&
       requireNamespace("later", quietly = TRUE)) {
     later::later(function() {
+      .warm_state$warming <- TRUE
+      message("airball_api: warming season caches in background")
       tryCatch({
         season <- airball_current_season()
         load_feature_table(season, "warmup")
         load_player_logs(season, "warmup")
+        .warm_state$last_warm_at <- iso_utc()
+        .warm_state$last_warm_error <- NULL
         message("airball_api: caches warmed for season ", season)
       }, error = function(e) {
+        .warm_state$last_warm_error <- conditionMessage(e)
         message("airball_api: cache warm failed: ",
                 conditionMessage(e))
       })
+      .warm_state$warming <- FALSE
     }, delay = 2)
   }
 }
@@ -72,7 +78,8 @@ function(res) {
   respond(res, list(
     data = list(status = "ok", api_version = API_VERSION,
                 airball_version = airball_version(),
-                data_last_verified = "2026-12-22"),
+                data_last_verified = "2026-12-22",
+                cache = cache_status()),
     meta = v1_meta(request_id)
   ), request_id, path = "/v1/health")
 }
