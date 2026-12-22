@@ -81,7 +81,7 @@ test_that("upstream failure maps to 502 without raw error text", {
   })
 })
 
-test_that("leg totals are null + incomplete_window, never partial sums", {
+test_that("leg totals are known-leg sums + incomplete flag", {
   # Season opener (no_previous_game) has no leg: out of scope.
   complete <- leg_totals(data.frame(
     Distance_direct_km = c(NA, 100, 50),
@@ -98,11 +98,10 @@ test_that("leg totals are null + incomplete_window, never partial sums", {
     `Shift (hrs)` = c(NA, 1, NA),
     rest_reason = c("no_previous_game", NA, NA),
     check.names = FALSE, stringsAsFactors = FALSE))
-  expect_null(missing$total_travel_km)
-  expect_null(missing$total_travel_mi)
+  expect_equal(missing$total_travel_km, 100)
   expect_true(missing$total_travel_incomplete)
-  expect_equal(missing$total_travel_null_reason, "incomplete_window")
-  expect_null(missing$net_tz_shift_hours)
+  expect_equal(missing$total_travel_missing_legs, 1L)
+  expect_equal(missing$net_tz_shift_hours, 1)
   expect_true(missing$net_tz_shift_incomplete)
 })
 
@@ -244,8 +243,8 @@ test_that("bulk players road-trip: sorting, nulls, rest and travel", {
   expect_equal(charlie$player_travel_km, 0)
   delta <- d$players[[4]]
   # Appearance on a date with no matching team game: leg venue
-  # unknown, so travel is null + incomplete, never a partial sum.
-  expect_true(is.na(delta$player_travel_km))
+  # unknown, so travel is known-legs sum (0) + incomplete flag.
+  expect_equal(delta$player_travel_km, 0)
   expect_true(delta$player_travel_incomplete)
   json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
   expect_false(grepl("win_probability", json))
