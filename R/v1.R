@@ -180,9 +180,16 @@ load_feature_table <- function(season, request_id) {
            source_snapshot_id = "synthetic-fixture",
            is_provisional = TRUE)
     } else {
-      list(features = airball::nba_travel(start_season = season,
-                                          end_season = season),
-           source_snapshot_id = NULL,  # [VERIFY] stamp from CDN cache
+      feats <- airball::nba_travel(start_season = season,
+                                   end_season = season)
+      # Stamp the snapshot actually served: season + load instant +
+      # row count. Cached copies keep their original stamp, so the
+      # id changes only when data is reloaded (6-hourly in season).
+      list(features = feats,
+           source_snapshot_id = paste0(
+             "hoopr-schedule-", season, "-",
+             format(Sys.time(), "%Y%m%dT%H%M%SZ", tz = "UTC"),
+             "-", nrow(feats), "rows"),
            is_provisional = season >= airball_current_season())
     }
   }, error = function(e) e)
@@ -562,9 +569,335 @@ feature_dictionary_payload <- function(meta) {
     list(name = "rest_advantage_days", unit = "days",
          definition = "Team rest days minus opponent rest days; negative = less rested than opponent."),
     list(name = "is_back_to_back", unit = "boolean",
-         definition = "rest_days_calendar == 0.")
+         definition = "rest_days_calendar == 0."),
+    list(name = "player_rest_days", unit = "days",
+         definition = "Calendar days since the player's previous appearance; null (no_previous_appearance) on his first appearance in the data."),
+    list(name = "player_travel_km", unit = "km",
+         definition = "Legs between venues where the player appeared, inferred from game logs. A DNP does not mean he did not travel, so this understates travel for anyone who sat games mid-trip.")
   )
   list(data = list(feature_set_version = FEATURE_SET_VERSION,
                    features = feats),
        meta = meta)
+}
+
+# --- player section -------------------------------------------------------
+# Roster + player road-trip (PLAYER-SECTION-SPEC, implemented
+# 2026-12-22). Player appearances come from hoopR player game logs
+# (load_nba_stats_player_game_logs, end-year season convention:
+# 2027 = 2026-27). airball::nba_player_travel() is not used here: it
+# passes start-year seasons to that loader and maps minutes from
+# "minutes"/"MIN" while the release column is "min", so it cannot be
+# trusted for the current season until fixed upstream. This loader
+# maps defensively and fails loudly with the columns present.
+# Join to team games is by Eastern game date + team (feature-table
+# Date is venue-local; log game_date is US Eastern), never fuzzy.
+# A DNP does not mean the player did not travel: player_travel_km is
+# legs between venues where he appeared, and understates travel for
+# anyone who sat games mid-trip. Caveats travel with the payload.
+
+.player_cache <- new.env(parent = emptyenv())
+
+normalize_team_code <- function(x) {
+  x <- toupper(trimws(as.character(x)))
+  map <- c(NY = "NYK", GS = "GSW", SA = "SAS", NO = "NOP",
+           UTAH = "UTA", WSH = "WAS", PHO = "PHX", BK = "BKN",
+           CHA = "CHA", CHO = "CHA")
+  hit <- x %in% names(map)
+  x[hit] <- unname(map[x[hit]])
+  x
+}
+
+pick_any <- function(df, aliases, required = TRUE) {
+  hit <- intersect(aliases, names(df))
+  if (length(hit)) return(df[[hit[1]]])
+  if (required) {
+    stop("hoopR player-log schema drift: none of {",
+         paste(aliases, collapse = ", "), "} found. Columns present: ",
+         paste(names(df), collapse = ", "), call. = FALSE)
+  }
+  rep(NA, nrow(df))
+}
+
+parse_minutes <- function(x) {
+  if (is.numeric(x)) return(as.numeric(x))
+  x <- trimws(as.character(x))
+  out <- suppressWarnings(as.numeric(x))
+  colon <- grepl("^\\d+:\\d{1,2}$", x)
+  if (any(colon)) {
+    parts <- strsplit(x[colon], ":", fixed = TRUE)
+    out[colon] <- vapply(parts, function(p) {
+      as.numeric(p[1]) + as.numeric(p[2]) / 60
+    }, numeric(1))
+  }
+  out
+}
+
+map_player_logs <- function(raw) {
+  if (!is.data.frame(raw) || !nrow(raw)) {
+    stop("hoopR player game logs are empty for this season.",
+         call. = FALSE)
+  }
+  out <- data.frame(
+    player_id = as.character(pick_any(raw, c("player_id", "PLAYER_ID",
+                                             "person_id", "athlete_id"))),
+    player = as.character(pick_any(raw, c("player_name", "PLAYER_NAME",
+                                          "player", "athlete_display_name"))),
+    team = normalize_team_code(pick_any(raw, c("team_abbreviation",
+                                               "TEAM_ABBREVIATION",
+                                               "team"))),
+    game_id_nba = as.character(pick_any(raw, c("game_id", "GAME_ID"),
+                                        required = FALSE)),
+    game_date = as.Date(pick_any(raw, c("game_date", "GAME_DATE"))),
+    minutes = parse_minutes(pick_any(raw, c("min", "minutes", "MIN"),
+                                     required = FALSE)),
+    points = suppressWarnings(as.numeric(
+      pick_any(raw, c("pts", "points", "PTS"), required = FALSE))),
+    stringsAsFactors = FALSE
+  )
+  out <- out[!is.na(out$player_id) & nzchar(out$player_id) &
+               !is.na(out$game_date), ]
+  if (!nrow(out)) stop("hoopR player game logs had no usable rows.",
+                       call. = FALSE)
+  out <- out[order(out$game_date, out$team, out$player), ]
+  rownames(out) <- NULL
+  out
+}
+
+load_player_logs <- function(season, request_id) {
+  fixture <- Sys.getenv("AIRBALL_API_PLAYER_FIXTURE", "")
+  if (!nzchar(fixture)) {
+    key <- as.character(season)
+    hit <- .player_cache[[key]]
+    ttl <- if (season >= airball_current_season()) 6 * 3600 else Inf
+    if (!is.null(hit) &&
+        as.numeric(difftime(Sys.time(), hit$loaded_at, units = "secs")) < ttl) {
+      return(hit$value)
+    }
+  }
+  result <- tryCatch({
+    if (nzchar(fixture)) {
+      raw <- jsonlite::fromJSON(fixture)
+      logs <- map_player_logs(as.data.frame(raw, stringsAsFactors = FALSE))
+      list(logs = logs, source_snapshot_id = "synthetic-player-fixture",
+           logs_through = max(logs$game_date))
+    } else {
+      if (!requireNamespace("hoopR", quietly = TRUE)) {
+        stop("Player logs need the hoopR package.", call. = FALSE)
+      }
+      loader <- getExportedValue("hoopR",
+                                 "load_nba_stats_player_game_logs")
+      # End-year convention (2027 = 2026-27), as documented for the
+      # hoopR release assets.
+      raw <- loader(seasons = as.integer(season) + 1L)
+      logs <- map_player_logs(as.data.frame(raw))
+      list(logs = logs,
+           source_snapshot_id = paste0(
+             "hoopr-player-logs-", season, "-",
+             format(Sys.time(), "%Y%m%dT%H%M%SZ", tz = "UTC")),
+           logs_through = max(logs$game_date))
+    }
+  }, error = function(e) e)
+  if (inherits(result, "error")) {
+    message("load_player_logs failed: ", conditionMessage(result))
+    return(v1_error(502, "upstream_unavailable",
+                    "Player game-log source failed; retry later.",
+                    request_id,
+                    details = list(upstream_message =
+                                     conditionMessage(result))))
+  }
+  if (!nzchar(fixture)) {
+    .player_cache[[as.character(season)]] <-
+      list(value = result, loaded_at = Sys.time())
+  }
+  result
+}
+
+players_payload <- function(logs_loaded, team, season, meta) {
+  logs <- logs_loaded$logs
+  mine <- logs[logs$team == team, ]
+  players <- list()
+  if (nrow(mine)) {
+    ids <- unique(mine$player_id)
+    rows <- lapply(ids, function(id) {
+      r <- mine[mine$player_id == id, ]
+      list(player_id = id,
+           player = r$player[which.max(r$game_date)],
+           last_game_date = format(max(r$game_date), "%Y-%m-%d"),
+           games_played_season = nrow(r),
+           minutes_total_season = if (all(is.na(r$minutes))) NULL
+                                  else round(sum(r$minutes, na.rm = TRUE), 1))
+    })
+    ord <- order(vapply(rows, `[[`, "", "last_game_date"),
+                 vapply(rows, `[[`, 0L, "games_played_season"),
+                 decreasing = TRUE)
+    players <- rows[ord]
+  }
+  list(
+    data = list(
+      team = team, season = as.integer(season),
+      logs_through = format(logs_loaded$logs_through, "%Y-%m-%d"),
+      players = players,
+      caveats = list(
+        "Anyone who appeared for this team this season, most recent appearance first. Includes players since traded away.",
+        "Appearances are from game logs. A player who sat a game may still have travelled with the team."
+      )
+    ),
+    meta = meta
+  )
+}
+
+haversine_km <- function(lat1, lon1, lat2, lon2) {
+  if (anyNA(c(lat1, lon1, lat2, lon2))) return(NA_real_)
+  rad <- pi / 180
+  dlat <- (lat2 - lat1) * rad
+  dlon <- (lon2 - lon1) * rad
+  a <- sin(dlat / 2)^2 + cos(lat1 * rad) * cos(lat2 * rad) *
+    sin(dlon / 2)^2
+  6371 * 2 * asin(pmin(1, sqrt(a)))
+}
+
+player_road_trip_payload <- function(features, logs_loaded, team,
+                                     player_id, start_date, days,
+                                     meta, request_id) {
+  logs <- logs_loaded$logs
+  his <- logs[logs$player_id == player_id, ]
+  if (!nrow(his) || !any(his$team == team)) {
+    return(v1_error(404, "player_not_found",
+                    paste0("No appearances for player ", player_id,
+                           " with ", team, " this season."),
+                    request_id,
+                    details = list(team = team, player_id = player_id)))
+  }
+  player_name <- his$player[which.max(his$game_date)]
+  end_date <- start_date + days - 1L
+  # Team games in window, with appearance markers joined on
+  # Eastern date + team.
+  opp_rest <- opponent_rest_lookup(features)
+  mine <- features[features$team_tricode == team &
+                     as.Date(features$Date) >= start_date &
+                     as.Date(features$Date) <= end_date, ]
+  mine <- mine[order(mine$tipoff_utc), ]
+  east_date <- as.Date(mine$tipoff_utc, tz = "America/New_York")
+  his_team <- his[his$team == team, ]
+  log_idx <- match(paste(east_date, team),
+                   paste(his_team$game_date, his_team$team))
+  # Player rest: calendar days since previous appearance (any team),
+  # computed over the whole season so window edges are truthful.
+  his <- his[order(his$game_date), ]
+  his$player_rest_days <- c(NA_real_,
+                            as.numeric(diff(his$game_date)) - 1)
+  games <- list()
+  played_flags <- logical(nrow(mine))
+  minutes_vec <- rep(NA_real_, nrow(mine))
+  for (i in seq_len(nrow(mine))) {
+    r <- mine[i, ]
+    g <- game_row(r, opp_rest = unname(
+      opp_rest[paste(game_key(r$game_id_nba, r$game_id_espn),
+                     r$opponent_tricode)] %||% NA_real_))
+    li <- log_idx[i]
+    # Future games (after log coverage) are unknown, not DNPs.
+    known <- east_date[i] <= logs_loaded$logs_through
+    played <- if (!is.na(li)) TRUE else if (known) FALSE else NULL
+    played_flags[i] <- isTRUE(played)
+    mins <- if (!is.na(li)) his_team$minutes[li] else NA_real_
+    minutes_vec[i] <- mins
+    pr <- NA_real_
+    if (!is.na(li)) {
+      hit <- his$game_date == his_team$game_date[li] &
+        his$team == team
+      if (any(hit)) pr <- his$player_rest_days[which(hit)[1]]
+    }
+    g$played <- played
+    g$minutes <- num_or_null(mins)
+    g$player_rest_days <- num_or_null(pr)
+    g$player_rest_null_reason <- if (!is.null(num_or_null(pr))) NULL
+      else if (isTRUE(played)) "no_previous_appearance"
+      else if (identical(played, FALSE)) "did_not_play"
+      else "game_not_played_yet"
+    g$team_rest_days <- g$rest_days_calendar
+    games[[length(games) + 1L]] <- g
+  }
+  # Player travel: legs between venues where he appeared, including
+  # the leg into his first window appearance from his previous
+  # appearance venue. Venue coords from the feature table joined on
+  # Eastern date + his team that night (handles mid-window trades).
+  feat_east <- as.Date(features$tipoff_utc, tz = "America/New_York")
+  feat_key <- paste(feat_east, features$team_tricode)
+  in_window <- his$game_date >= start_date & his$game_date <= end_date
+  app_idx <- which(in_window)
+  legs <- list()
+  leg_km <- numeric(0)
+  leg_incomplete <- FALSE
+  for (j in app_idx) {
+    cur <- match(paste(his$game_date[j], his$team[j]), feat_key)
+    prev <- if (j > 1L) {
+      match(paste(his$game_date[j - 1L], his$team[j - 1L]), feat_key)
+    } else NA_integer_
+    if (j == 1L) next  # season's first appearance: no inbound leg
+    km <- if (!is.na(cur) && !is.na(prev)) {
+      haversine_km(features$Latitude[prev], features$Longitude[prev],
+                   features$Latitude[cur], features$Longitude[cur])
+    } else NA_real_
+    if (is.na(km)) leg_incomplete <- TRUE else leg_km <- c(leg_km, km)
+    legs[[length(legs) + 1L]] <- list(
+      from_city = if (!is.na(prev)) chr_or_null(features$City[prev]) else NULL,
+      to_city = if (!is.na(cur)) chr_or_null(features$City[cur]) else NULL,
+      distance_km = num_or_null(km),
+      arrive_for_game_date = format(his$game_date[j], "%Y-%m-%d"),
+      team = his$team[j]
+    )
+  }
+  team_totals <- leg_totals(mine)
+  win_apps <- his[in_window, ]
+  b2b_played <- sum(win_apps$player_rest_days == 0, na.rm = TRUE)
+  pinch <- list()
+  for (j in app_idx) {
+    if (isTRUE(his$player_rest_days[j] == 0)) {
+      pinch[[length(pinch) + 1L]] <- list(
+        type = "back_to_back_played",
+        game_date_local = format(his$game_date[j], "%Y-%m-%d"),
+        detail = "Played both nights of a back-to-back (appearance-based).")
+    }
+  }
+  list(
+    data = list(
+      team = team,
+      player = list(player_id = player_id, player = player_name),
+      window = list(start_date = format(start_date, "%Y-%m-%d"),
+                    end_date = format(end_date, "%Y-%m-%d"),
+                    days = as.integer(days)),
+      logs_through = format(logs_loaded$logs_through, "%Y-%m-%d"),
+      teams_in_window = as.list(sort(unique(win_apps$team))),
+      summary = list(
+        team_games = nrow(mine),
+        games_played = sum(played_flags),
+        minutes_total = if (all(is.na(minutes_vec))) NULL
+                        else round(sum(minutes_vec, na.rm = TRUE), 1),
+        team_travel_km = team_totals$total_travel_km,
+        player_travel_km = if (leg_incomplete) NULL
+                           else round(sum(leg_km), 1),
+        player_travel_incomplete = leg_incomplete,
+        player_travel_null_reason = if (leg_incomplete)
+                                      "incomplete_window" else NULL,
+        back_to_backs_played = as.integer(b2b_played),
+        min_player_rest_days = if (!nrow(win_apps) ||
+                                   all(is.na(win_apps$player_rest_days)))
+                                 NULL
+                               else min(win_apps$player_rest_days,
+                                        na.rm = TRUE),
+        min_team_rest_days = if (!nrow(mine) || all(is.na(mine$Rest)))
+                               NULL else min(mine$Rest, na.rm = TRUE)
+      ),
+      pinch_points = pinch,
+      legs = legs,
+      games = games,
+      caveats = list(
+        "Player travel is inferred from game logs: venues where he played, joined to team legs. It is not flight data and does not show where he actually slept.",
+        "A DNP does not mean he did not travel. Players usually travel with the team when inactive, so player travel understates travel for anyone who sat games mid-trip.",
+        "Minutes are as recorded in the logs; a null is null, never 0. Future games show played as null, not false.",
+        "Schedule/load only: no win probability in v1."
+      )
+    ),
+    meta = meta
+  )
 }

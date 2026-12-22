@@ -32,6 +32,17 @@ Click a link, or call it from code. Everything comes back as JSON.
 - [`/v1/teams/LAL/road-trip/glance`](https://airball-api.onrender.com/v1/teams/LAL/road-trip/glance)
   — the short version. Headline totals, next game, the three
   toughest spots.
+- [`/v1/teams/LAL/players`](https://airball-api.onrender.com/v1/teams/LAL/players)
+  — everyone who has appeared for the team this season, most recent
+  first. The ids here are what the next route takes.
+- `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
+  window: games played against team games, minutes, rest between
+  appearances, and travel between venues where he actually played.
+  Same `?from=` and `?days=` as the team route. One warning that
+  matters: sitting a game does not mean he stayed home. Players
+  usually travel when inactive, so player travel understates it for
+  anyone who sat games mid-trip. The rest-between-appearances
+  comparison is the safe one.
 - [`/v1/teams/LAL/travel`](https://airball-api.onrender.com/v1/teams/LAL/travel)
   — season travel summary for one team.
 - [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)
