@@ -35,6 +35,12 @@ Click a link, or call it from code. Everything comes back as JSON.
 - [`/v1/teams/LAL/players`](https://airball-api.onrender.com/v1/teams/LAL/players)
   — everyone who has appeared for the team this season, most recent
   first. The ids here are what the next route takes.
+- [`/v1/teams/LAL/players/road-trip`](https://airball-api.onrender.com/v1/teams/LAL/players/road-trip)
+  — the whole roster at once for a window: games, minutes, rest
+  and travel per player, sorted by minutes in the window. Same
+  `?from=` and `?days=` as the team route. Games after the logs
+  run out are unknown, not games sat, and the response says how
+  far the logs go (`logs_through`).
 - `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
   window: games played against team games, minutes, rest between
   appearances, and travel between venues where he actually played.

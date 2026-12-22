@@ -940,3 +940,143 @@ player_road_trip_payload <- function(features, logs_loaded, team,
     meta = meta
   )
 }
+
+# Bulk all-players road-trip window: one row per player who appeared
+# for the team this season (including players since traded away),
+# so a report can show the whole roster at once instead of calling
+# the single-player route per player. Semantics mirror
+# player_road_trip_payload(): games_played/minutes count recorded
+# appearances in the team's window games (joined on Eastern date +
+# team, so games after logs_through are unknown, not DNPs), while
+# player rest, back-to-backs and travel follow appearances for any
+# team -- rest is calendar days since the previous appearance
+# minus 1, and travel legs run between appearance venues including
+# the leg into the first window appearance. Unknown is null, never
+# 0: minutes_total is null when no minutes were recorded in the
+# window, and player_travel_km is null + player_travel_incomplete
+# when a leg venue is unknown (never a partial sum). feat_key is
+# computed once for the whole roster; no per-player payload calls.
+players_road_trip_payload <- function(features, logs_loaded, team,
+                                      start_date, days, meta) {
+  end_date <- start_date + days - 1L
+  logs <- logs_loaded$logs
+  mine <- features[which(features$team_tricode == team &
+                           as.Date(features$Date) >= start_date &
+                           as.Date(features$Date) <= end_date), ]
+  team_totals <- leg_totals(mine)
+  team_east_dates <- as.Date(mine$tipoff_utc, tz = "America/New_York")
+  feat_east <- as.Date(features$tipoff_utc, tz = "America/New_York")
+  feat_key <- paste(feat_east, features$team_tricode)
+  team_logs <- logs[which(logs$team == team), ]
+  rows <- list()
+  for (id in unique(team_logs$player_id)) {
+    his <- logs[which(logs$player_id == id), ]
+    his <- his[order(his$game_date, seq_len(nrow(his))), ]
+    his$player_rest_days <- c(NA_real_,
+                              as.numeric(diff(his$game_date)) - 1)
+    his_team <- his[which(his$team == team), ]
+    # Window appearances for this team's games (Eastern-date join,
+    # as in the single-player payload): future games with no log
+    # row yet simply do not count, they are not DNPs.
+    joined <- which(his$team == team &
+                      his$game_date %in% team_east_dates)
+    games_played <- length(joined)
+    win_minutes <- his$minutes[joined]
+    # NA, not NULL, for unknown numerics in this payload: the
+    # plumber serializer maps NA to JSON null but R NULL to {}
+    # (visible in meta on existing routes), and the contract for
+    # this endpoint is a real null, never 0 or {}.
+    minutes_total <- if (!length(win_minutes) ||
+                         all(is.na(win_minutes))) NA_real_
+                     else round(sum(win_minutes, na.rm = TRUE), 1)
+    # Rest / back-to-backs / travel over every appearance in the
+    # window, whichever team it was for.
+    win_idx <- which(his$game_date >= start_date &
+                       his$game_date <= end_date)
+    win_rest <- his$player_rest_days[win_idx]
+    venue_idx <- match(paste(his$game_date, his$team), feat_key)
+    leg_km <- numeric(0)
+    leg_incomplete <- FALSE
+    for (j in win_idx) {
+      if (j == 1L) next  # first appearance in data: no inbound leg
+      cur <- venue_idx[j]
+      prev <- venue_idx[j - 1L]
+      km <- if (!is.na(cur) && !is.na(prev)) {
+        haversine_km(features$Latitude[prev], features$Longitude[prev],
+                     features$Latitude[cur], features$Longitude[cur])
+      } else NA_real_
+      if (is.na(km)) leg_incomplete <- TRUE else leg_km <- c(leg_km, km)
+    }
+    rows[[length(rows) + 1L]] <- list(
+      player_id = as.character(id),
+      player = his_team$player[which.max(his_team$game_date)],
+      games_played = as.integer(games_played),
+      team_games = as.integer(nrow(mine)),
+      minutes_total = minutes_total,
+      minutes_per_game = if (games_played == 0L ||
+                             is.na(minutes_total)) NA_real_
+                         else round(sum(win_minutes, na.rm = TRUE) /
+                                      games_played, 1),
+      back_to_backs_played = as.integer(sum(win_rest == 0, na.rm = TRUE)),
+      min_player_rest_days = if (!length(win_rest) ||
+                                 all(is.na(win_rest))) NA_real_
+                             else num_or_null(min(win_rest, na.rm = TRUE)),
+      player_travel_km = if (leg_incomplete) NA_real_
+                         else round(sum(leg_km), 1),
+      player_travel_incomplete = leg_incomplete,
+      games_played_season = as.integer(nrow(his_team)),
+      minutes_total_season = if (all(is.na(his_team$minutes))) NA_real_
+                             else round(sum(his_team$minutes,
+                                            na.rm = TRUE), 1),
+      last_game_date = format(max(his_team$game_date), "%Y-%m-%d")
+    )
+  }
+  if (length(rows)) {
+    # Minutes in window desc (nulls last), then season minutes desc
+    # (nulls last), then name so ties are deterministic.
+    mt <- vapply(rows, function(r) {
+      if (is.na(r$minutes_total)) NA_real_
+      else as.numeric(r$minutes_total)
+    }, numeric(1))
+    ms <- vapply(rows, function(r) {
+      if (is.na(r$minutes_total_season)) NA_real_
+      else as.numeric(r$minutes_total_season)
+    }, numeric(1))
+    mt[is.na(mt)] <- -Inf
+    ms[is.na(ms)] <- -Inf
+    ord <- order(-mt, -ms, vapply(rows, `[[`, "", "player"))
+    rows <- rows[ord]
+  }
+  list(
+    data = list(
+      team = team,
+      window = list(start_date = format(start_date, "%Y-%m-%d"),
+                    end_date = format(end_date, "%Y-%m-%d"),
+                    days = as.integer(days)),
+      logs_through = chr_or_null(format(logs_loaded$logs_through,
+                                        "%Y-%m-%d")) %||% NA_character_,
+      team_summary = list(
+        team_games = as.integer(nrow(mine)),
+        team_travel_km = team_totals$total_travel_km %||% NA_real_,
+        min_team_rest_days = if (!nrow(mine) || all(is.na(mine$Rest)))
+                               NA_real_
+                             else num_or_null(min(mine$Rest,
+                                                  na.rm = TRUE))
+      ),
+      players = rows,
+      caveats = c(list(
+        "Everyone who appeared for this team this season, including players since traded away. games_played and minutes count appearances for this team in the window; rest, back-to-backs and travel follow appearances for any team.",
+        "A DNP does not mean he did not travel. Players usually travel with the team when inactive, so player travel understates travel for anyone who sat games mid-trip.",
+        sprintf("Appearances are recorded through logs_through (%s); the logs lag the schedule, so games after that are unknown, not DNPs, and games_played and minutes only count recorded appearances.",
+                chr_or_null(format(logs_loaded$logs_through,
+                                   "%Y-%m-%d")) %||% "unknown"),
+        "Player travel is legs between venues where he appeared, including the leg into his first window appearance. It is not flight data.",
+        "Minutes are as recorded in the logs; a null minutes_total means no minutes were recorded in the window, never zero.",
+        "Schedule/load only: no win probability in v1."
+      ), if (team_totals$total_travel_incomplete) list(
+        "Team travel is unavailable: at least one inbound leg in this window is missing, and a partial sum is never presented as complete (incomplete_window)."
+      ))
+    ),
+    meta = meta
+  )
+}
