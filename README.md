@@ -43,10 +43,13 @@ Click a link, or call it from code. Everything comes back as JSON.
   far the logs go (`logs_through`). Each player also carries an
   `injuries` list for the window (placed on the injured list,
   day-to-day, activated, and so on, with the source note as
-  written), and `data.injuries.coverage` says whether that source
-  could actually be read. If it could not, the lists are empty
-  and `available` is false. Empty means unknown there, not
-  nobody hurt.
+  written), and `data.injuries.coverage` says where that came
+  from and whether it could actually be read. The transaction
+  source blocks the server, so for current windows the API falls
+  back to ESPN's current injury list and says so in the
+  response. That is a snapshot, not a history. If neither source
+  can be read, the lists are empty and `available` is false.
+  Empty means unknown there, not nobody hurt.
 - `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
   window: games played against team games, minutes, rest between
   appearances, and travel between venues where he actually played.
