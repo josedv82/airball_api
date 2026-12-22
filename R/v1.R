@@ -1781,6 +1781,7 @@ TEAM_FULL_NAMES <- c(
 parse_nba_injury_pdf_text <- function(pages, team_full) {
   lines <- unlist(strsplit(paste(pages, collapse="\n"), "\n", fixed=TRUE))
   current_team <- NA_character_
+  pending_reason <- ""
   out <- list()
   status_pat <- "(Out|Questionable|Doubtful|Probable|Available)"
   for (ln in lines) {
@@ -1792,8 +1793,16 @@ parse_nba_injury_pdf_text <- function(pages, team_full) {
       "([A-Z][A-Za-z'’.-]+(?: [A-Z][A-Za-z'’.-]+)*, ",
       "[A-Z][A-Za-z'’.-]+(?: [A-Z]\\.)?(?: (?:Jr\\.|Sr\\.|II|III|IV))?)",
       "\\s{2,}", status_pat, "\\b\\s*(.*)$"), ln))[[1]]
-    if (length(m) < 4L) next
+    if (length(m) < 4L) {
+      # Wrapped reason: first line sits above the player row at the
+      # far right (pdftotext -layout); remember it for the next row.
+      if (grepl("^\\s{60,}Injury/Illness", ln))
+        pending_reason <- trimws(ln)
+      next
+    }
     reason <- trimws(m[4])
+    if (!nzchar(reason) && nzchar(pending_reason)) reason <- pending_reason
+    pending_reason <- ""
     if (!grepl("Injury/Illness|Return to Competition", reason)) next
     out[[length(out)+1L]] <- data.frame(
       player=m[2], status=m[3], reason=reason, stringsAsFactors=FALSE)
@@ -1841,7 +1850,10 @@ fetch_injuries_nba_pdf <- function(team, window_start, window_end) {
         seen[[key]] <- list(player=rows$player[i], status=rows$status[i],
           reason=rows$reason[i], first=d, last=d)
       } else {
-        seen[[key]]$last <- d; seen[[key]]$status <- rows$status[i]
+        seen[[key]]$last <- d
+        pri <- c(Out=5, Doubtful=4, Questionable=3, Probable=2, Available=1)
+        if (pri[[rows$status[i]]] > pri[[seen[[key]]$status]])
+          seen[[key]]$status <- rows$status[i]
       }
     }
   }
