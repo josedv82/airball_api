@@ -304,8 +304,30 @@ function(start_season = NULL, end_season = NULL) {
 }
 
 #* @get /nba_injuries
-function(start_date = "2017-01-01", end_date = "2018-01-01") {
-  airball::nba_injuries(start_date = start_date, end_date = end_date)
+function(start_date = "2017-01-01", end_date = "2018-01-01",
+         team = "", player = "") {
+  out <- airball::nba_injuries(start_date = start_date,
+                               end_date = end_date, team = team,
+                               player = player)
+  if (!is.data.frame(out)) {
+    # Surface why, instead of a bare null.
+    diag <- tryCatch({
+      seasons <- airball:::.injury_seasons_for_range(
+        as.Date(start_date), as.Date(end_date))
+      frame <- hoopR::load_nba_stats_injury_report(
+        seasons = max(2018L, min(seasons)))
+      list(hoopr_version = as.character(
+             utils::packageVersion("hoopR")),
+           rows = nrow(frame), cols = names(frame))
+    }, error = function(e) list(
+      hoopr_version = tryCatch(
+        as.character(utils::packageVersion("hoopR")),
+        error = function(e2) NA_character_),
+      error = conditionMessage(e)))
+    return(list(error = "nba_injuries returned no data",
+                diagnostics = diag))
+  }
+  out
 }
 
 #* @serializer png
