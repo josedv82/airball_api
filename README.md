@@ -1,89 +1,102 @@
 # airball_api
 
-NBA schedule, travel and rest metrics over HTTP.
+The airball numbers, over HTTP, so you don't need R to use them.
 
-This is the API for [airball](https://github.com/josedv82/airball),
-the R package I use to compute schedule and travel load: distance
-flown arena to arena, time-zone shift, rest days, rest advantage
-against tonight's opponent, game density, altitude. airball does
-the calculations; this repo serves the results so dashboards, apps
-or anyone curious can use them without running R.
+[airball](https://github.com/josedv82/airball) is my R package for
+schedule load: how far a team flew, how many time zones they crossed,
+how much rest they got, how that compares to tonight's opponent.
+Useful numbers, but only if you run R. This repo serves them as JSON
+so a dashboard, an app, or just a curious person with a browser can
+get at them.
 
-Live at **https://airball-api.onrender.com**. No sign-up or key.
-It runs on a free instance that sleeps when idle, so the first
-request can take up to a minute.
+Live at https://airball-api.onrender.com. No key, no sign-up. Fair
+warning: it runs on a free instance that goes to sleep when nobody's
+using it, so the first request can take up to a minute. After that
+it's quick.
 
-## Using it
+If you want to see what the data looks like as an actual report,
+that's the [Road Trip Report](https://josedv82.github.io/road-trip-report/)
+([repo](https://github.com/josedv82/road-trip-report)). It reads from
+this API.
 
-Open a link in a browser, or call it from code. Responses are JSON.
+## Try it
 
-- `/v1/health` — is it up, and which versions are serving.
-  [Try it](https://airball-api.onrender.com/v1/health)
-- `/v1/teams/LAL/road-trip` — a team's next stretch: games,
-  travel legs, rest, density, pinch points. Swap `LAL` for any
-  team code. `?days=7` changes the window (default 14),
-  `?from=2027-01-05` sets the start date.
-  [Try it](https://airball-api.onrender.com/v1/teams/LAL/road-trip)
-- `/v1/teams/LAL/road-trip/glance` — the short version: headline
-  totals, next game, three toughest pinch points.
-  [Try it](https://airball-api.onrender.com/v1/teams/LAL/road-trip/glance)
-- `/v1/teams/LAL/travel` — season travel summary for one team.
-  [Try it](https://airball-api.onrender.com/v1/teams/LAL/travel)
-- `/v1/schedule/density` — density table for all teams.
-  [Try it](https://airball-api.onrender.com/v1/schedule/density)
-- `/v1/features` — the dictionary: every metric's name, unit and
-  definition. Start here if a number is unclear.
-  [Try it](https://airball-api.onrender.com/v1/features)
+Click a link, or call it from code. Everything comes back as JSON.
 
-Older unversioned routes still work: `/nba_travel`,
+- [`/v1/health`](https://airball-api.onrender.com/v1/health) — is it
+  awake, and what versions are running.
+- [`/v1/teams/LAL/road-trip`](https://airball-api.onrender.com/v1/teams/LAL/road-trip)
+  — a team's next stretch: games, legs, rest, density, pinch points.
+  Swap `LAL` for any team code. `?days=7` changes the window
+  (default 14), `?from=2027-01-05` sets the start date.
+- [`/v1/teams/LAL/road-trip/glance`](https://airball-api.onrender.com/v1/teams/LAL/road-trip/glance)
+  — the short version. Headline totals, next game, the three
+  toughest spots.
+- [`/v1/teams/LAL/travel`](https://airball-api.onrender.com/v1/teams/LAL/travel)
+  — season travel summary for one team.
+- [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)
+  — density table, all teams.
+- [`/v1/features`](https://airball-api.onrender.com/v1/features) —
+  every metric defined: name, unit, what it means. Start here if a
+  number doesn't make sense.
+
+The old unversioned routes still work too (`/nba_travel`,
 `/nba_player_travel`, `/nba_density`, `/nba_injuries`,
-`/nba_travel_plot`. They run on the same current calculations.
+`/nba_travel_plot`). Same calculations underneath.
 
 ## Reading the numbers
 
-A few definitions that matter:
+The definitions matter more than the endpoints, so:
 
-- **Rest** is calendar days off. Back-to-back is 0. A season
-  opener has no previous game, so rest is `null` with a reason —
-  not a made-up number. Same rule everywhere: unknown is `null`,
-  never zero-filled.
-- **Rest advantage** compares your rest with tonight's opponent.
-  Positive means you are fresher. Travel and time-zone advantage
-  work the same way.
-- **Travel** is great-circle distance between arenas. It is a load
-  proxy, not the team's actual flight routing, and it does not
-  assume a return home unless the gap is long enough to model one.
-- **Time-zone shift** is signed hours, evaluated at each tip-off,
-  so daylight-saving changes do not distort it.
-- **Density** counts games in 7/14-day windows, back-to-backs,
-  3-in-4 and 4-in-6. Cumulative travel is only reported when the
-  full window can be computed.
-- **Altitude** is arena elevation. Denver is the only home venue
-  above the 1,500 m flag.
-- **Scores** are included for played games (`W 112-104`, margin).
-  They are outcome columns: leave them out of any pre-game model.
+- Rest is calendar days off. Back-to-back is 0. A season opener has
+  no previous game, so rest comes back `null` with a reason attached.
+  That's the rule everywhere here: unknown is `null`, never quietly
+  turned into zero. I have been bitten by that one too many times.
+- Rest advantage is your rest minus tonight's opponent's rest.
+  Positive means you're fresher. Travel and time-zone advantage work
+  the same way.
+- Travel is straight-line distance between arenas. It's a load
+  proxy. It is not the flight the team actually took, and it doesn't
+  assume they went home between games unless the gap is long enough
+  that they almost certainly did.
+- Time-zone shift is signed hours, worked out at each tip-off, so
+  daylight saving doesn't mess it up.
+- Density counts games in 7 and 14 day windows, back-to-backs,
+  3-in-4, 4-in-6. Cumulative travel only shows up when the whole
+  window can actually be computed. No partial sums dressed up as
+  totals.
+- Altitude is arena elevation. Denver is the only home venue above
+  the 1,500 m flag. Salt Lake City is close but under.
+- Scores are in there for games already played (`W 112-104`, margin).
+  Handy, but they're outcomes. Keep them out of anything meant to
+  predict a game before it's played.
 
-Every response includes provenance — data source, versions,
-request id — so a result can be traced back to what produced it.
+Every response says where the data came from and which versions
+produced it, so if a number looks off you can trace it.
 
-Schedule and load only. This does not predict winners, and it is
-not a substitute for knowing the actual travel plan, sleep, or
-anything else that happens inside a team. It describes the demand
-the schedule creates. What you do with that is your job.
+And the obvious caveat: this is schedule load only. It doesn't know
+the actual flight plan, who slept badly, or anything else that
+happens inside a team. It describes the demand the schedule creates.
+The rest is coaching.
 
 ## Where it fits
 
-Part of a small open-source suite I maintain:
+Three small repos that I keep in sync:
 
-- [airball](https://github.com/josedv82/airball) — the engine.
-  R package; raw tables for every team and game if you want to do
-  your own analysis.
-- **airball_api** (this repo) — the delivery layer.
-- Dashboards and models on top consume these two, so definitions
-  stay consistent instead of being re-derived in each project.
+- [airball](https://github.com/josedv82/airball) — the engine. Raw
+  tables, every team, every game, if you want to do your own thing.
+- airball_api — this repo. The same numbers over HTTP.
+- [road-trip-report](https://github.com/josedv82/road-trip-report) —
+  the report page that reads this API.
 
-Data via [hoopR](https://hoopr.sportsdataverse.org/)
-(SportsDataverse), with an NBA CDN option inside airball.
+The point of splitting it this way is boring but important: one set
+of definitions, used everywhere, instead of every project quietly
+re-deriving "rest" slightly differently.
+
+Schedule data comes via [hoopR](https://hoopr.sportsdataverse.org/)
+from the SportsDataverse folks. There's an NBA CDN option inside
+airball too, though that endpoint has opinions about programmatic
+access.
 
 ## Run your own
 
@@ -93,11 +106,10 @@ docker run --rm -p 8000:8000 airball-api
 curl http://localhost:8000/v1/health
 ```
 
-## Issues
+## Something wrong?
 
-Open one on [GitHub](https://github.com/josedv82/airball_api/issues).
-If a number looks wrong, include the URL you called and the
-request id from the response.
+Open an [issue](https://github.com/josedv82/airball_api/issues).
+If a number looks wrong, include the URL you called and the request
+id from the response. That saves us both a round of guessing.
 
-MIT licence. Metrics are estimations and may not match teams'
-actual travel plans.
+MIT licence.
