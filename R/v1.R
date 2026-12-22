@@ -1803,8 +1803,8 @@ parse_nba_injury_pdf_text <- function(pages, team_full) {
 }
 
 fetch_injuries_nba_pdf <- function(team, window_start, window_end) {
-  if (!requireNamespace("pdftools", quietly=TRUE))
-    stop("pdftools not available.", call.=FALSE)
+  if (!nzchar(Sys.which("pdftotext")))
+    stop("pdftotext (poppler-utils) not available.", call.=FALSE)
   team_full <- unname(TEAM_FULL_NAMES[team])
   # Sample: week before start (ongoing), then every 3 days to end.
   dates <- unique(c(window_start - 7L,
@@ -1829,7 +1829,9 @@ fetch_injuries_nba_pdf <- function(team, window_start, window_end) {
     }
     if (is.null(got)) next
     fetched <- fetched + 1L
-    pages <- tryCatch(pdftools::pdf_text(got), error=function(e) NULL)
+    pages <- tryCatch(system2("pdftotext", c("-layout", got, "-"),
+                              stdout=TRUE, stderr=FALSE),
+                      error=function(e) NULL)
     if (is.null(pages)) next
     rows <- parse_nba_injury_pdf_text(pages, team_full)
     if (is.null(rows)) next
