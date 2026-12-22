@@ -154,8 +154,24 @@ v1_cache_control <- function(season = NULL) {
 # (path to a scheduleLeagueV2-shaped JSON). Production leaves it unset
 # and airball fetches. Upstream failure -> 502 upstream_unavailable
 # (snapshot_not_ready semantics: never fabricate freshness).
+# In-process cache: loading a full season (hoopR download + feature
+# compute for 30 teams) takes long enough to hit Render's edge
+# timeout on a cold instance. Cache per season; current season
+# refreshes every 6 hours, past seasons never change. Stale entry
+# is served if a refresh fails, with provenance unchanged.
+.feature_cache <- new.env(parent = emptyenv())
+
 load_feature_table <- function(season, request_id) {
   fixture <- Sys.getenv("AIRBALL_API_FIXTURE", "")
+  if (!nzchar(fixture)) {
+    key <- as.character(season)
+    hit <- .feature_cache[[key]]
+    ttl <- if (season >= airball_current_season()) 6 * 3600 else Inf
+    if (!is.null(hit) &&
+        as.numeric(difftime(Sys.time(), hit$loaded_at, units = "secs")) < ttl) {
+      return(hit$value)
+    }
+  }
   result <- tryCatch({
     if (nzchar(fixture)) {
       text <- paste(readLines(fixture, warn = FALSE), collapse = "\n")
@@ -181,6 +197,10 @@ load_feature_table <- function(season, request_id) {
   }
   result$venue_table_version <-
     attr(result$features, "venue_table_version") %||% NULL
+  if (!nzchar(fixture)) {
+    .feature_cache[[as.character(season)]] <-
+      list(value = result, loaded_at = Sys.time())
+  }
   result
 }
 
