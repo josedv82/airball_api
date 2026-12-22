@@ -10,9 +10,9 @@ RUN apt-get update && apt-get install -y \
     libfontconfig1-dev \
     && rm -rf /var/lib/apt/lists/*
 
-ARG GITHUB_PAT
-ENV GITHUB_PAT=${GITHUB_PAT}
-
+# No GitHub token: airball is public. A stale GITHUB_PAT build arg
+# caused HTTP 401 "Bad credentials" on the 2026-12-22 deploy.
+ENV GITHUB_PAT=
 RUN R -e 'install.packages(c("remotes", "plumber"), repos="https://cran.r-project.org")'
 
 WORKDIR /app
