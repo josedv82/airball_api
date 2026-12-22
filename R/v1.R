@@ -339,32 +339,27 @@ opponent_rest_lookup <- function(features) {
   stats::setNames(features$Rest, key)
 }
 
-# Leg totals are never partial sums (feature dictionary sections
-# 5.6/7, same discipline as cumulative travel in airball): if any
-# in-scope leg is missing the total is NULL + incomplete_window.
-# A season opener (rest_reason "no_previous_game") has no inbound
-# leg, so it is out of scope rather than a missing leg -- otherwise
-# every season total would be null by construction.
+# Leg totals: sum of KNOWN legs, with incomplete flag + missing-leg
+# count when a leg is unknown (e.g. an unlisted neutral venue).
+# Never a bare dash for a mostly-known window, and never presented
+# as complete when incomplete: total_travel_incomplete says so and
+# clients label it "known legs". A season opener
+# (rest_reason "no_previous_game") has no inbound leg, out of scope.
 leg_totals <- function(mine) {
   reason <- mine$rest_reason %||% rep(NA_character_, nrow(mine))
   in_scope <- is.na(reason) | reason != "no_previous_game"
   km <- mine$Distance_direct_km[in_scope]
   shift <- mine[["Shift (hrs)"]][in_scope]
-  travel_incomplete <- anyNA(km)
-  tz_incomplete <- anyNA(shift)
   list(
-    total_travel_km = if (travel_incomplete) NULL
-                      else round(sum(km), 1),
-    total_travel_mi = if (travel_incomplete) NULL
-                      else round(sum(km) * 0.621371, 1),
-    total_travel_incomplete = travel_incomplete,
-    total_travel_null_reason = if (travel_incomplete)
-                                 "incomplete_window" else NULL,
-    net_tz_shift_hours = if (tz_incomplete) NULL
-                         else num_or_null(sum(shift)),
-    net_tz_shift_incomplete = tz_incomplete,
-    net_tz_shift_null_reason = if (tz_incomplete)
-                                 "incomplete_window" else NULL
+    total_travel_km = round(sum(km, na.rm = TRUE), 1),
+    total_travel_mi = round(sum(km, na.rm = TRUE) * 0.621371, 1),
+    total_travel_incomplete = anyNA(km),
+    total_travel_missing_legs = as.integer(sum(is.na(km))),
+    total_travel_null_reason = NULL,
+    net_tz_shift_hours = num_or_null(sum(shift, na.rm = TRUE)),
+    net_tz_shift_incomplete = anyNA(shift),
+    net_tz_shift_missing_legs = as.integer(sum(is.na(shift))),
+    net_tz_shift_null_reason = NULL
   )
 }
 
@@ -462,9 +457,11 @@ road_trip_payload <- function(features, team, start_date, days, meta) {
         total_travel_mi = totals$total_travel_mi,
         total_travel_incomplete = totals$total_travel_incomplete,
         total_travel_null_reason = totals$total_travel_null_reason,
+        total_travel_missing_legs = totals$total_travel_missing_legs,
         net_tz_shift_hours = totals$net_tz_shift_hours,
         net_tz_shift_incomplete = totals$net_tz_shift_incomplete,
         net_tz_shift_null_reason = totals$net_tz_shift_null_reason,
+        net_tz_shift_missing_legs = totals$net_tz_shift_missing_legs,
         min_rest_days = if (all(is.na(mine$Rest))) NULL
                         else min(mine$Rest, na.rm = TRUE)
       ),
@@ -476,7 +473,7 @@ road_trip_payload <- function(features, team, start_date, days, meta) {
         "Schedule/load only: no win probability in v1.",
         "Provisional until live schedule verification is recorded in meta.data_last_verified."
       ), if (totals$total_travel_incomplete) list(
-        "Total travel is unavailable: at least one inbound leg in this window is missing, and a partial sum is never presented as complete (incomplete_window)."
+        "Total travel is the sum of known legs only: at least one inbound leg in this window is unknown (see total_travel_missing_legs), so the true total is higher."
       ))
     ),
     meta = meta
@@ -497,9 +494,11 @@ travel_summary_payload <- function(features, team, season, meta) {
       total_travel_mi = totals$total_travel_mi,
       total_travel_incomplete = totals$total_travel_incomplete,
       total_travel_null_reason = totals$total_travel_null_reason,
+        total_travel_missing_legs = totals$total_travel_missing_legs,
       net_tz_shift_hours = totals$net_tz_shift_hours,
       net_tz_shift_incomplete = totals$net_tz_shift_incomplete,
-      net_tz_shift_null_reason = totals$net_tz_shift_null_reason
+      net_tz_shift_null_reason = totals$net_tz_shift_null_reason,
+      net_tz_shift_missing_legs = totals$net_tz_shift_missing_legs
     ),
     meta = meta
   )
@@ -913,8 +912,7 @@ player_road_trip_payload <- function(features, logs_loaded, team,
         minutes_total = if (all(is.na(minutes_vec))) NULL
                         else round(sum(minutes_vec, na.rm = TRUE), 1),
         team_travel_km = team_totals$total_travel_km,
-        player_travel_km = if (leg_incomplete) NULL
-                           else round(sum(leg_km), 1),
+        player_travel_km = round(sum(leg_km), 1),
         player_travel_incomplete = leg_incomplete,
         player_travel_null_reason = if (leg_incomplete)
                                       "incomplete_window" else NULL,
@@ -1024,8 +1022,7 @@ players_road_trip_payload <- function(features, logs_loaded, team,
       min_player_rest_days = if (!length(win_rest) ||
                                  all(is.na(win_rest))) NA_real_
                              else num_or_null(min(win_rest, na.rm = TRUE)),
-      player_travel_km = if (leg_incomplete) NA_real_
-                         else round(sum(leg_km), 1),
+      player_travel_km = round(sum(leg_km), 1),
       player_travel_incomplete = leg_incomplete,
       games_played_season = as.integer(nrow(his_team)),
       minutes_total_season = if (all(is.na(his_team$minutes))) NA_real_
@@ -1081,7 +1078,7 @@ players_road_trip_payload <- function(features, logs_loaded, team,
         "Minutes are as recorded in the logs; a null minutes_total means no minutes were recorded in the window, never zero.",
         "Schedule/load only: no win probability in v1."
       ), if (team_totals$total_travel_incomplete) list(
-        "Team travel is unavailable: at least one inbound leg in this window is missing, and a partial sum is never presented as complete (incomplete_window)."
+        "Team travel is the sum of known legs only; at least one leg is unknown, so the true total is higher."
       ))
     ),
     meta = meta
@@ -1463,6 +1460,27 @@ fetch_injury_transactions <- function(team, window_start, window_end,
     # ESPN current-injuries fallback, current/near-term windows
     # only: a current snapshot must never be presented as the
     # injury history of a past period.
+    # NBA official injury-report PDFs: historical, any window.
+    pdf <- tryCatch(fetch_injuries_nba_pdf(team, window_start, window_end),
+                    error = function(e2) e2)
+    if (!inherits(pdf, "error")) {
+      latest <- if (nrow(pdf$rows)) max(pdf$rows$date) else as.Date(NA)
+      return(list(
+        available = TRUE, rows = pdf$rows, events = pdf$events,
+        via = "NBA official injury report PDFs",
+        fetch_from = fetch_from, fetch_to = fetch_to,
+        latest_event_date = latest,
+        note = sprintf(paste0(
+          "prosportstransactions.com could not be read (%s), so injuries ",
+          "come from the NBA's official injury-report PDFs, sampled ",
+          "across the window (%d of %d sampled reports fetched). ",
+          "Injury/Illness rows for the %s, deduped by player and reason; ",
+          "an injury appearing and resolving between sampled dates can ",
+          "be missed. %d injury record(s)."),
+          pst_error, pdf$fetched, pdf$sampled, nickname, nrow(pdf$rows))))
+    }
+    pst_error <- paste0(pst_error, " NBA PDF fallback also failed: ",
+                        conditionMessage(pdf))
     today <- Sys.Date()
     if (window_end >= today - 3L && window_start <= today + 14L) {
       espn <- tryCatch(fetch_injuries_espn(team),
@@ -1527,6 +1545,10 @@ injuries_payload_block <- function(injuries_loaded, window_start,
                     "unknown, not no injuries."))
   }
   source <- if (isTRUE(injuries_loaded$available) &&
+                identical(injuries_loaded$via,
+                          "NBA official injury report PDFs")) {
+    "NBA official injury report PDFs (sampled across the window)"
+  } else if (isTRUE(injuries_loaded$available) &&
                 identical(injuries_loaded$via,
                           "ESPN core API fallback")) {
     paste0("ESPN current injuries (prosportstransactions.com ",
@@ -1735,4 +1757,109 @@ fetch_injuries_espn <- function(team) {
     notes = events_df$notes,
     stringsAsFactors = FALSE)
   list(rows = rows, events = events_df)
+}
+
+# NBA official injury report PDFs: dated snapshots archived at
+# ak-static.cms.nba.com/referee/injury/Injury-Report_<date>_10_30PM.pdf
+# (verified accessible 2026-12-22 for Oct-Nov 2026 dates). This is a
+# real historical source: sample the 10:30pm ET report across the
+# window, extract this team's Injury/Illness rows, dedupe by
+# player+reason. Sampled, not daily-complete: an injury that appears
+# and resolves between sampled dates can be missed, stated in note.
+TEAM_FULL_NAMES <- c(
+  ATL="Atlanta Hawks",BOS="Boston Celtics",BKN="Brooklyn Nets",
+  CHA="Charlotte Hornets",CHI="Chicago Bulls",CLE="Cleveland Cavaliers",
+  DAL="Dallas Mavericks",DEN="Denver Nuggets",DET="Detroit Pistons",
+  GSW="Golden State Warriors",HOU="Houston Rockets",IND="Indiana Pacers",
+  LAC="LA Clippers",LAL="Los Angeles Lakers",MEM="Memphis Grizzlies",
+  MIA="Miami Heat",MIL="Milwaukee Bucks",MIN="Minnesota Timberwolves",
+  NOP="New Orleans Pelicans",NYK="New York Knicks",OKC="Oklahoma City Thunder",
+  ORL="Orlando Magic",PHI="Philadelphia 76ers",PHX="Phoenix Suns",
+  POR="Portland Trail Blazers",SAC="Sacramento Kings",SAS="San Antonio Spurs",
+  TOR="Toronto Raptors",UTA="Utah Jazz",WAS="Washington Wizards")
+
+parse_nba_injury_pdf_text <- function(pages, team_full) {
+  lines <- unlist(strsplit(paste(pages, collapse="\n"), "\n", fixed=TRUE))
+  current_team <- NA_character_
+  out <- list()
+  status_pat <- "(Out|Questionable|Doubtful|Probable|Available)"
+  for (ln in lines) {
+    for (tn in TEAM_FULL_NAMES) {
+      if (grepl(tn, ln, fixed=TRUE)) current_team <- tn
+    }
+    if (!identical(current_team, team_full)) next
+    m <- regmatches(ln, regexec(paste0(
+      "([A-Z][A-Za-z'’.-]+(?: [A-Z][A-Za-z'’.-]+)*, ",
+      "[A-Z][A-Za-z'’.-]+(?: [A-Z]\\.)?(?: (?:Jr\\.|Sr\\.|II|III|IV))?)",
+      "\\s{2,}", status_pat, "\\b\\s*(.*)$"), ln))[[1]]
+    if (length(m) < 4L) next
+    reason <- trimws(m[4])
+    if (!grepl("Injury/Illness|Return to Competition", reason)) next
+    out[[length(out)+1L]] <- data.frame(
+      player=m[2], status=m[3], reason=reason, stringsAsFactors=FALSE)
+  }
+  if (!length(out)) return(NULL)
+  do.call(rbind, out)
+}
+
+fetch_injuries_nba_pdf <- function(team, window_start, window_end) {
+  if (!requireNamespace("pdftools", quietly=TRUE))
+    stop("pdftools not available.", call.=FALSE)
+  team_full <- unname(TEAM_FULL_NAMES[team])
+  # Sample: week before start (ongoing), then every 3 days to end.
+  dates <- unique(c(window_start - 7L,
+    seq(window_start, window_end, by=3L), window_end))
+  if (length(dates) > 14L) dates <- dates[round(seq(1, length(dates), length.out=14))]
+  seen <- list(); fetched <- 0L
+  for (d in dates) {
+    d <- as.Date(d, origin="1970-01-01")
+    got <- NULL
+    for (tm in c("10_30PM","09_15PM","05_30PM","12_00PM")) {
+      url <- sprintf(paste0("https://ak-static.cms.nba.com/referee/injury/",
+        "Injury-Report_%s_%s.pdf"), format(d, "%Y-%m-%d"), tm)
+      tmp <- tempfile(fileext=".pdf")
+      ok <- tryCatch({
+        req <- httr2::req_timeout(httr2::request(url), 15)
+        req <- httr2::req_error(req, is_error=function(r) FALSE)
+        resp <- httr2::req_perform(req)
+        if (httr2::resp_status(resp) != 200L) FALSE else {
+          writeBin(httr2::resp_body_raw(resp), tmp); TRUE }
+      }, error=function(e) FALSE)
+      if (isTRUE(ok)) { got <- tmp; break }
+    }
+    if (is.null(got)) next
+    fetched <- fetched + 1L
+    pages <- tryCatch(pdftools::pdf_text(got), error=function(e) NULL)
+    if (is.null(pages)) next
+    rows <- parse_nba_injury_pdf_text(pages, team_full)
+    if (is.null(rows)) next
+    for (i in seq_len(nrow(rows))) {
+      key <- paste(normalize_player_name(rows$player[i]), rows$reason[i])
+      if (is.null(seen[[key]])) {
+        seen[[key]] <- list(player=rows$player[i], status=rows$status[i],
+          reason=rows$reason[i], first=d, last=d)
+      } else {
+        seen[[key]]$last <- d; seen[[key]]$status <- rows$status[i]
+      }
+    }
+  }
+  if (!fetched) stop("No NBA injury report PDFs could be fetched for this window.", call.=FALSE)
+  events <- lapply(seen, function(s) data.frame(
+    date=s$first, type="other",
+    status=if (s$status=="Questionable"||s$status=="Doubtful") "DTD" else NA_character_,
+    notes=sprintf("%s — %s (official NBA injury report; first seen %s, last seen %s in sampled reports)",
+      s$status, s$reason, format(s$first,"%Y-%m-%d"), format(s$last,"%Y-%m-%d")),
+    team_nickname=unname(TEAM_NICKNAMES[team]),
+    name_acquired=NA_character_,
+    name_relinquished=normalize_player_name(s$player),
+    ongoing_candidate=TRUE, stringsAsFactors=FALSE))
+  events_df <- if (length(events)) do.call(rbind, events) else data.frame(
+    date=as.Date(character(0)),type=character(0),status=character(0),
+    notes=character(0),team_nickname=character(0),name_acquired=character(0),
+    name_relinquished=character(0),ongoing_candidate=logical(0),
+    stringsAsFactors=FALSE)
+  rows <- data.frame(date=events_df$date, team_nickname=events_df$team_nickname,
+    acquired=NA_character_, relinquished=events_df$name_relinquished,
+    notes=events_df$notes, stringsAsFactors=FALSE)
+  list(rows=rows, events=events_df, fetched=fetched, sampled=length(dates))
 }

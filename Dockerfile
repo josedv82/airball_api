@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y \
     libxml2-dev \
     libsodium-dev \
     libfontconfig1-dev \
+    libpoppler-cpp-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # No GitHub token: airball is public. A stale GITHUB_PAT build arg

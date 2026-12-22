@@ -14,7 +14,8 @@ Imports:
     dplyr,
     httr2,
     jsonlite,
-    xml2
+    xml2,
+    pdftools
 Suggests:
     testthat (>= 3.0.0),
     withr
