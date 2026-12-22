@@ -1400,7 +1400,7 @@ fetch_injuries_parser <- function(nickname, from, to) {
 fetch_injury_transactions <- function(team, window_start, window_end,
                                       request_id) {
   nickname <- unname(TEAM_NICKNAMES[team] %||% team)
-  fetch_from <- window_start - 120L
+  fetch_from <- window_start - 7L
   fetch_to <- window_end
   key <- paste(team, fetch_from, fetch_to)
   hit <- .injury_cache[[key]]
@@ -1418,12 +1418,12 @@ fetch_injury_transactions <- function(team, window_start, window_end,
     if (requireNamespace("airball", quietly = TRUE)) {
       # nba_injuries() has no timeout of its own and swallows
       # errors into NA; bound it and validate the shape.
-      setTimeLimit(elapsed = 30, transient = TRUE)
+      setTimeLimit(elapsed = 90, transient = TRUE)
       raw <- tryCatch(
         airball::nba_injuries(
           start_date = format(fetch_from, "%Y-%m-%d"),
           end_date = format(fetch_to, "%Y-%m-%d"),
-          team = nickname),
+          team = team),
         error = function(e) NULL)
       setTimeLimit(elapsed = Inf, transient = FALSE)
       if (is.data.frame(raw) &&
@@ -1440,13 +1440,27 @@ fetch_injury_transactions <- function(team, window_start, window_end,
     }
     rows <- parse_injury_rows(raw)
     latest <- if (nrow(rows)) max(rows$date) else as.Date(NA)
+    events <- NULL
+    if (is.data.frame(raw) && "Player" %in% names(raw) && nrow(raw)) {
+      events <- data.frame(
+        date = as.Date(raw$Date), type = "other",
+        status = ifelse(raw$Status %in% c("Questionable", "Doubtful"),
+                        "DTD", NA_character_),
+        notes = sprintf("%s \u2014 %s (official NBA injury report; first seen %s, last seen %s in sampled reports)",
+          raw$Status, raw$Reason, format(as.Date(raw$FirstSeen), "%Y-%m-%d"),
+          format(as.Date(raw$LastSeen), "%Y-%m-%d")),
+        team_nickname = nickname, name_acquired = NA_character_,
+        name_relinquished = normalize_player_name(raw$Player),
+        ongoing_candidate = TRUE, stringsAsFactors = FALSE)
+      via <- "NBA official injury report PDFs"
+    }
     list(
-      available = TRUE, rows = rows, via = via,
+      available = TRUE, rows = rows, events = events, via = via,
       fetch_from = fetch_from, fetch_to = fetch_to,
       latest_event_date = latest,
       note = sprintf(
         paste0("Injury transactions for the %s, %s to %s ",
-               "(includes a 120-day lookback before the window ",
+               "(includes a 7-day lookback before the window ",
                "for injuries still ongoing at the window start); ",
                "%d transaction(s) returned%s."),
         nickname, format(fetch_from, "%Y-%m-%d"),
@@ -1538,7 +1552,7 @@ injuries_payload_block <- function(injuries_loaded, window_start,
   if (is.null(injuries_loaded)) {
     injuries_loaded <- list(
       available = FALSE, rows = empty_injury_rows(),
-      via = NA_character_, fetch_from = window_start - 120L,
+      via = NA_character_, fetch_from = window_start - 7L,
       fetch_to = window_end, latest_event_date = as.Date(NA),
       note = paste0("Injury data was not fetched for this ",
                     "response. Empty player injury lists mean ",
