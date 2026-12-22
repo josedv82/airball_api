@@ -22,7 +22,11 @@ COPY . /app
 # meta.airball_version in every response records what served it.
 # hoopR (airball Suggests) must be present for the default
 # schedule source, so install it explicitly.
-RUN R -e 'install.packages("hoopR", dependencies=TRUE, repos="https://cran.r-project.org"); if (!requireNamespace("hoopR", quietly=TRUE)) stop("hoopR failed to install")'
+# Posit Package Manager serves prebuilt Linux binaries for this
+# image (Debian bookworm); compiling hoopR's dependency tree from
+# CRAN source failed on Render. dependencies=NA installs Imports
+# only -- TRUE would also pull Suggests such as arrow.
+RUN R -e 'options(HTTPUserAgent=sprintf("R/%s R (%s)", getRversion(), paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"]))); install.packages("hoopR", dependencies=NA, repos="https://packagemanager.posit.co/cran/__linux__/bookworm/latest"); if (!requireNamespace("hoopR", quietly=TRUE)) stop("hoopR failed to install")'
 RUN R -e 'remotes::install_deps(dependencies=TRUE, repos="https://cran.r-project.org"); if (!requireNamespace("airball", quietly=TRUE)) stop("airball failed to install")'
 
 EXPOSE 8000
