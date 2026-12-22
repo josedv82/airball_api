@@ -22,22 +22,9 @@ source("R/v1.R")
 #* @plumber
 function(pr) {
   pr$setSerializer(plumber::serializer_json(auto_unbox = TRUE, na = "null"))
-  # CORS: public read-only API; browsers (Road Trip Report,
-  # dashboards) need Access-Control-Allow-Origin to fetch it.
-  # Registered programmatically: the @filter annotation version
-  # did not take effect in production (verified 2026-12-22,
-  # OPTIONS returned 405, no CORS header on GET).
-  cors <- function(req, res) {
-    res$setHeader("Access-Control-Allow-Origin", "*")
-    res$setHeader("Access-Control-Allow-Methods", "GET, OPTIONS")
-    res$setHeader("Access-Control-Allow-Headers", "Content-Type")
-    if (identical(req$REQUEST_METHOD, "OPTIONS")) {
-      res$status <- 204L
-      return(list())
-    }
-    plumber::forward()
-  }
-  pr$filter("cors", cors)
+  # CORS handled in respond()/fail(): single header, no filter
+  # (duplicate Access-Control-Allow-Origin values are rejected
+  # by browsers, verified 2026-12-22).
 }
 
 respond <- function(res, payload, request_id, season = NULL,
@@ -46,8 +33,6 @@ respond <- function(res, payload, request_id, season = NULL,
   # and programmatic) did not take effect in production, verified
   # 2026-12-22. Simple GETs need only this header on the response.
   res$setHeader("Access-Control-Allow-Origin", "*")
-  res$headers[["Access-Control-Allow-Origin"]] <- "*"
-  res$setHeader("X-Cors-Debug", "direct")
   res$setHeader("ETag", v1_etag(snapshot_id, path, query))
   res$setHeader("Cache-Control", v1_cache_control(season))
   res$setHeader("X-Request-Id", request_id)
