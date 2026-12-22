@@ -25,6 +25,25 @@ function(pr) {
   # CORS handled in respond()/fail(): single header, no filter
   # (duplicate Access-Control-Allow-Origin values are rejected
   # by browsers, verified 2026-12-22).
+  # Warm the season caches shortly after startup so the first data
+  # request after a cold start does not pay the full hoopR load.
+  # Best-effort only: a warm failure never blocks serving, and the
+  # request path loads (and reports) as before.
+  if (!nzchar(Sys.getenv("AIRBALL_API_FIXTURE", "")) &&
+      Sys.getenv("AIRBALL_API_WARM", "1") != "0" &&
+      requireNamespace("later", quietly = TRUE)) {
+    later::later(function() {
+      tryCatch({
+        season <- airball_current_season()
+        load_feature_table(season, "warmup")
+        load_player_logs(season, "warmup")
+        message("airball_api: caches warmed for season ", season)
+      }, error = function(e) {
+        message("airball_api: cache warm failed: ",
+                conditionMessage(e))
+      })
+    }, delay = 2)
+  }
 }
 
 respond <- function(res, payload, request_id, season = NULL,
@@ -107,6 +126,61 @@ function(team, from = NULL, days = 14, res) {
   respond(res, glance_payload(loaded$features, team, start, days, meta),
           request_id, season, loaded$source_snapshot_id,
           paste0("/v1/teams/", team, "/road-trip/glance"),
+          paste0("from=", start, "&days=", days))
+}
+
+#* Players who appeared for a team this season (picker list).
+#* @param team 3-letter tricode, e.g. LAL
+#* @param season Season start year or label, e.g. 2026 or 2026-27
+#* @get /v1/teams/<team>/players
+function(team, season = NULL, res) {
+  request_id <- new_request_id()
+  team <- validate_team(team, request_id)
+  if (is_v1_error(team)) return(fail(res, team))
+  season <- validate_season(season %||% airball_current_season(),
+                            request_id)
+  if (is_v1_error(season)) return(fail(res, season))
+  logs <- load_player_logs(season, request_id)
+  if (is_v1_error(logs)) return(fail(res, logs))
+  meta <- v1_meta(request_id, logs$source_snapshot_id)
+  respond(res, players_payload(logs, team, season, meta),
+          request_id, season, logs$source_snapshot_id,
+          paste0("/v1/teams/", team, "/players"),
+          paste0("season=", season))
+}
+
+#* Player road-trip window: appearances, minutes, player rest and
+#* appearance-based travel against the team window. A DNP does not
+#* mean he did not travel; caveats are in the payload.
+#* @param team 3-letter tricode, e.g. LAL
+#* @param player_id Stable player id from /v1/teams/<team>/players
+#* @param from Window start, YYYY-MM-DD
+#* @param days Window length 7-31 (default 14)
+#* @get /v1/teams/<team>/players/<player_id>/road-trip
+function(team, player_id, from = NULL, days = 14, res) {
+  request_id <- new_request_id()
+  team <- validate_team(team, request_id)
+  if (is_v1_error(team)) return(fail(res, team))
+  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+                         "from", request_id)
+  if (is_v1_error(start)) return(fail(res, start))
+  days <- validate_days(days, request_id)
+  if (is_v1_error(days)) return(fail(res, days))
+  season <- airball_current_season(start)
+  loaded <- load_feature_table(season, request_id)
+  if (is_v1_error(loaded)) return(fail(res, loaded))
+  logs <- load_player_logs(season, request_id)
+  if (is_v1_error(logs)) return(fail(res, logs))
+  meta <- v1_meta(request_id, loaded$source_snapshot_id,
+                  loaded$venue_table_version, loaded$is_provisional)
+  payload <- player_road_trip_payload(
+    loaded$features, logs, team, as.character(player_id),
+    start, days, meta, request_id)
+  if (is_v1_error(payload)) return(fail(res, payload))
+  respond(res, payload, request_id, season,
+          loaded$source_snapshot_id,
+          paste0("/v1/teams/", team, "/players/", player_id,
+                 "/road-trip"),
           paste0("from=", start, "&days=", days))
 }
 
