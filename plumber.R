@@ -282,7 +282,10 @@ function() {
 
 #* @get /nba_travel
 function(start_season = NULL, end_season = NULL, team = NULL) {
-  airball::nba_travel(
+  # Cached per season (see legacy_travel_cached in R/v1.R): the
+  # direct airball::nba_travel() call refetched and recomputed
+  # everything per request and timed out on historical seasons.
+  legacy_travel_cached(
     start_season = if (is.null(start_season)) NULL else as.integer(start_season),
     end_season = if (is.null(end_season)) NULL else as.integer(end_season),
     team = team)
@@ -298,7 +301,7 @@ function(start_season = NULL, end_season = NULL, team = NULL) {
 
 #* @get /nba_density
 function(start_season = NULL, end_season = NULL) {
-  airball::nba_density(airball::nba_travel(
+  airball::nba_density(legacy_travel_cached(
     start_season = if (is.null(start_season)) NULL else as.integer(start_season),
     end_season = if (is.null(end_season)) NULL else as.integer(end_season)))
 }
@@ -333,5 +336,5 @@ function(start_date = "2017-01-01", end_date = "2018-01-01",
 #* @serializer png
 #* @get /nba_travel_plot
 function(team = NULL) {
-  print(airball::nba_travel_plot(airball::nba_travel(team = team), team = team))
+  print(airball::nba_travel_plot(legacy_travel_cached(team = team), team = team))
 }
