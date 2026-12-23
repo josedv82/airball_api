@@ -238,6 +238,47 @@ load_feature_table <- function(season, request_id) {
   result
 }
 
+# Legacy /nba_travel etc. route through the same per-season cache
+# as /v1. Before 2026-12-23 they called airball::nba_travel()
+# directly: every historical request refetched hoopR and recomputed
+# all 30 teams, timing out at Render's edge (~110s) and hanging
+# health checks on the single R thread. Features are grouped by
+# team and season in airball, so combining cached per-season
+# tables gives identical rows to one multi-season call.
+legacy_travel_cached <- function(start_season = NULL,
+                                 end_season = NULL, team = NULL) {
+  current <- airball_current_season()
+  if (is.null(end_season)) end_season <- current
+  if (is.null(start_season)) start_season <- end_season
+  start_season <- as.integer(start_season)
+  end_season <- as.integer(end_season)
+  if (is.na(start_season) || is.na(end_season) ||
+      start_season > end_season) {
+    stop("`start_season` must be <= `end_season`.", call. = FALSE)
+  }
+  frames <- lapply(seq.int(start_season, end_season), function(s) {
+    loaded <- load_feature_table(s, "legacy")
+    if (!is.null(loaded$status) && identical(loaded$status, 502L)) {
+      stop("Schedule data source failed for season ", s, ": ",
+           loaded$body$error$details$upstream_message %||% "unknown",
+           call. = FALSE)
+    }
+    loaded$features
+  })
+  out <- do.call(rbind, frames)
+  if (!is.null(team) && nzchar(team)) {
+    out <- out[out$Team %in% team | out$team_tricode %in% team, ]
+    if (!nrow(out)) {
+      stop("No rows for team(s): ", paste(team, collapse = ", "),
+           ". Use full names (\"Los Angeles Lakers\") or tricodes (\"LAL\").",
+           call. = FALSE)
+    }
+  }
+  out <- out[order(out$Team, out$tipoff_utc), ]
+  rownames(out) <- NULL
+  out
+}
+
 # --- response shaping -----------------------------------------------------
 
 num_or_null <- function(x) {
