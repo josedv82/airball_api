@@ -20,7 +20,7 @@ WORKDIR /app
 COPY . /app
 
 # airball is installed from master via DESCRIPTION Remotes
-# (injury asset fix, airball PR #19, 2026-12-23);
+# (injury asset fix, airball PR #22 injury category fix, 2026-12-23);
 # meta.airball_version in every response records what served it.
 # hoopR (airball Suggests) must be present for the default
 # schedule source, so install it explicitly.
