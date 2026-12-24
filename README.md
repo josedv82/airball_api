@@ -146,3 +146,13 @@ If a number looks wrong, include the URL you called and the request
 id from the response. That saves us both a round of guessing.
 
 MIT licence.
+
+## Cached seasons
+
+Past games do not change, so season tables (schedule features,
+player logs, injury spells, 2018-19 onward) are precomputed into
+`data/cache/` and the API reads those files first. A daily GitHub
+Actions job rebuilds the current season; the snapshot id in each
+response names the cache generation date, so you can see how fresh
+the data is. If a cache file is missing or stale, the API falls
+back to fetching live. `scripts/build_cache.R` rebuilds any season.
