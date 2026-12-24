@@ -16,7 +16,7 @@ it's quicker.
 If you want to see what the data looks like as an actual report,
 that's [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
 ([repo](https://github.com/josedv82/NBA-Game-Density-App)), including
-Team, Next stretch, the old Road Trip Report. It reads from this API.
+Team, Next stretch. It reads from this API.
 
 ## Try it
 
@@ -125,8 +125,7 @@ The repos that I keep in sync:
 - airball_api — this repo. The same numbers over HTTP.
 - [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
   ([repo](https://github.com/josedv82/NBA-Game-Density-App)) — the one
-  app that reads this API: density, next stretch and win chance. The
-  old Road Trip Report site forwards into it.
+  app that reads this API: density, next stretch and win chance.
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
   — the win-chance model behind the app.
 
