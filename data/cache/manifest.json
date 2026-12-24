@@ -1,0 +1,158 @@
+{
+  "seasons": {
+    "2018": {
+      "features": {
+        "file": "features_2018.csv",
+        "rows": 2628,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2018.csv",
+        "rows": 27862,
+        "logs_through": "2019-06-13"
+      },
+      "injuries": {
+        "file": "injuries_2018.csv",
+        "rows": 1239
+      },
+      "generated_at": "2026-12-24T06:25:40Z"
+    },
+    "2019": {
+      "features": {
+        "file": "features_2019.csv",
+        "rows": 2312,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2019.csv",
+        "rows": 24087,
+        "logs_through": "2020-10-11"
+      },
+      "injuries": {
+        "file": "injuries_2019.csv",
+        "rows": 1983
+      },
+      "generated_at": "2026-12-24T06:25:55Z"
+    },
+    "2020": {
+      "features": {
+        "file": "features_2020.csv",
+        "rows": 2396,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2020.csv",
+        "rows": 24918,
+        "logs_through": "2021-07-20"
+      },
+      "injuries": {
+        "file": "injuries_2020.csv",
+        "rows": 1687
+      },
+      "generated_at": "2026-12-24T06:26:10Z"
+    },
+    "2021": {
+      "features": {
+        "file": "features_2021.csv",
+        "rows": 2658,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2021.csv",
+        "rows": 27931,
+        "logs_through": "2022-06-16"
+      },
+      "injuries": {
+        "file": "injuries_2021.csv",
+        "rows": 2366
+      },
+      "generated_at": "2026-12-24T06:26:32Z"
+    },
+    "2022": {
+      "features": {
+        "file": "features_2022.csv",
+        "rows": 2632,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2022.csv",
+        "rows": 27623,
+        "logs_through": "2023-06-12"
+      },
+      "injuries": {
+        "file": "injuries_2022.csv",
+        "rows": 2191
+      },
+      "generated_at": "2026-12-24T06:26:53Z"
+    },
+    "2023": {
+      "features": {
+        "file": "features_2023.csv",
+        "rows": 2632,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2023.csv",
+        "rows": 28086,
+        "logs_through": "2024-06-17"
+      },
+      "injuries": {
+        "file": "injuries_2023.csv",
+        "rows": 2225
+      },
+      "generated_at": "2026-12-24T06:27:14Z"
+    },
+    "2024": {
+      "features": {
+        "file": "features_2024.csv",
+        "rows": 2646,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2024.csv",
+        "rows": 28110,
+        "logs_through": "2025-06-22"
+      },
+      "injuries": {
+        "file": "injuries_2024.csv",
+        "rows": 2510
+      },
+      "generated_at": "2026-12-24T06:27:35Z"
+    },
+    "2025": {
+      "features": {
+        "file": "features_2025.csv",
+        "rows": 2648,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2025.csv",
+        "rows": 28572,
+        "logs_through": "2026-06-13"
+      },
+      "injuries": {
+        "file": "injuries_2025.csv",
+        "rows": 2669
+      },
+      "generated_at": "2026-12-24T06:28:01Z"
+    },
+    "2026": {
+      "features": {
+        "file": "features_2026.csv",
+        "rows": 2462,
+        "venue_table_version": "2026.3-provisional"
+      },
+      "player_logs": {
+        "file": "player_logs_2026.csv",
+        "rows": 9613,
+        "logs_through": "2026-12-22"
+      },
+      "injuries": {
+        "file": "injuries_2026.csv",
+        "rows": 868
+      },
+      "generated_at": "2026-12-24T06:28:18Z"
+    }
+  },
+  "generated_at": "2026-12-24T06:28:18Z"
+}
