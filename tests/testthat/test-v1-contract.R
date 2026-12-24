@@ -395,3 +395,141 @@ test_that("ESPN fallback events: ongoing candidate and status map", {
                                as.Date("2026-12-07"))
   expect_equal(length(got2), 0L)
 })
+
+test_that("schedule payload: extended game rows, season fixed, team filter", {
+  feats <- data.frame(
+    game_id_nba = NA_character_, game_id_espn = c("e1", "e1", "e2"),
+    Season = "2026-27", season_phase = "regular",
+    tipoff_utc = as.POSIXct(c("2026-12-22 03:00", "2026-12-22 03:00",
+                              "2026-12-25 03:00"), tz = "UTC"),
+    Date = as.Date(c("2026-12-21", "2026-12-21", "2026-12-24")),
+    Team = c("Los Angeles Lakers", "Indiana Pacers",
+             "Los Angeles Lakers"),
+    team_tricode = c("LAL", "IND", "LAL"),
+    Opponent = c("Indiana Pacers", "Los Angeles Lakers",
+                 "Indiana Pacers"),
+    opponent_tricode = c("IND", "LAL", "IND"),
+    Location = c("Home", "Away", "Home"),
+    is_neutral_site = FALSE, Venue = "Crypto.com Arena",
+    City = "Los Angeles", Latitude = 34.043, Longitude = -118.2673,
+    TZ = "America/Los_Angeles", Rest = c(1, 0, 2),
+    rest_reason = NA_character_, hours_since_prev_tipoff = 49,
+    Distance_direct_km = 1337, Distance_direct = 831,
+    `Shift (hrs)` = -1, `Direction (E/W)` = "West",
+    rest_advantage_days = c(1, -1, NA), rest_advantage_hours = 25,
+    travel_advantage_km = -1324, tz_advantage_hours = -1,
+    opponent_rest_days = c(0, 1, NA),
+    score_for = c(109L, 108L, NA_integer_),
+    score_against = c(108L, 109L, NA_integer_),
+    margin = c(1L, -1L, NA_integer_),
+    `W/L` = c("W", "L", NA),
+    games_in_prev_7d_incl = 4L, games_in_prev_14d_incl = 6L,
+    games_in_next_7d_incl = 3L, games_in_next_14d_incl = 7L,
+    back_to_backs_in_prev_14d = 1L,
+    cumulative_travel_km_7d = 4911.2,
+    cumulative_travel_km_14d = 6810.2,
+    is_three_in_four = TRUE, is_four_in_six = TRUE,
+    venue_elevation_m = 71L, elevation_change_m = -1538L,
+    is_high_altitude_venue = FALSE,
+    check.names = FALSE, stringsAsFactors = FALSE)
+  payload <- schedule_payload(feats, 2026L,
+                              v1_meta("req_test", "snap-sched"),
+                              snapshot_id = "snap-sched")
+  d <- payload$data
+  expect_equal(d$season, 2026L)
+  expect_equal(d$season_label, "2026-27")
+  expect_true(is.na(d$team))
+  expect_equal(d$games_count, 3L)
+  g <- Filter(function(x) x$team == "LAL" && x$score_for %in% 109L,
+              d$games)[[1]]
+  expect_equal(g$season, 2026L)  # was null: label through int_or_null
+  expect_equal(g$season_label, "2026-27")
+  expect_equal(g$team_name, "Los Angeles Lakers")
+  expect_equal(g$opponent_name, "Indiana Pacers")
+  expect_equal(g$score_for, 109L)
+  expect_equal(g$score_against, 108L)
+  expect_equal(g$margin, 1L)
+  expect_equal(g$result, "W")
+  expect_equal(g$opponent_rest_days, 0)
+  expect_equal(g$venue_lat, 34.043)
+  expect_equal(g$venue_lon, -118.2673)
+  expect_equal(g$games_in_next_7d_incl, 3L)
+  expect_equal(g$games_in_next_14d_incl, 7L)
+  # Unplayed: null scores/result in JSON, never 0 or {}.
+  unplayed <- Filter(function(x) is.na(x$score_for), d$games)[[1]]
+  expect_true(is.na(unplayed$result))
+  json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
+  expect_true(grepl('"score_for": ?null', json))
+  expect_true(grepl('"season": ?2026', json))
+  expect_false(grepl('"season": ?\\{\\}', json))
+  lal <- schedule_payload(feats, 2026L, v1_meta("req_test", "snap-sched"),
+                          team = "LAL", snapshot_id = "snap-sched")
+  expect_equal(lal$data$games_count, 2L)
+  expect_true(all(vapply(lal$data$games, `[[`, "", "team") == "LAL"))
+})
+
+test_that("player game logs: box line mapped, opponent, rest, team filter", {
+  raw <- data.frame(
+    player_id = c(1630559, 1630559, 1630559, 999),
+    player_name = c("Austin Reaves", "Austin Reaves",
+                    "Austin Reaves", "Other Guy"),
+    team_abbreviation = c("LAL", "LAL", "LAL", "DEN"),
+    game_id = c("0022600001", "0022600002", "0022600003",
+                "0022600001"),
+    game_date = c("2026-12-19", "2026-12-21", "2026-12-22",
+                  "2026-12-19"),
+    matchup = c("LAL vs. IND", "LAL @ DEN", "LAL @ PHX",
+                "DEN @ LAL"),
+    min = c("37:00", "30:30", "20:00", "10:00"),
+    pts = c(25, 18, 9, 4), fgm = c(9, 6, 3, 2), fga = c(16, 14, 8, 5),
+    fg3m = c(3, 2, 1, 0), fg3a = c(7, 6, 3, 1),
+    ftm = c(4, 4, 2, 0), fta = c(5, 4, 2, 0),
+    oreb = c(1, 0, 1, 0), dreb = c(5, 4, 2, 3),
+    reb = c(6, 4, 3, 3), ast = c(7, 5, 2, 1),
+    stl = c(1, 2, 0, 0), blk = c(0, 1, 0, 1),
+    tov = c(3, 2, 1, 1), pf = c(2, 3, 4, 2),
+    plus_minus = c(8, -4, NA, -8),
+    stringsAsFactors = FALSE)
+  logs <- map_player_logs(raw)
+  reaves_logs <- logs[logs$player_id == "1630559", ]
+  expect_equal(reaves_logs$opponent, c("IND", "DEN", "PHX"))
+  expect_equal(reaves_logs$is_home, c(TRUE, FALSE, FALSE))
+  expect_equal(reaves_logs$fgm, c(9, 6, 3))
+  expect_equal(logs$opponent[logs$team == "DEN"], "LAL")
+  loaded <- list(logs = logs, source_snapshot_id = "snap-logs",
+                 logs_through = as.Date("2026-12-22"))
+  payload <- player_game_logs_payload(loaded, 2026L,
+                                      v1_meta("req_test", "snap-logs"))
+  d <- payload$data
+  expect_equal(d$season, 2026L)
+  expect_equal(d$season_label, "2026-27")
+  expect_true(is.na(d$team))
+  expect_equal(d$logs_count, 4L)
+  reaves <- Filter(function(r) r$player_id == "1630559", d$logs)
+  expect_equal(reaves[[1]]$player_name, "Austin Reaves")
+  expect_equal(reaves[[1]]$date, "2026-12-19")
+  expect_equal(reaves[[1]]$opponent, "IND")
+  expect_true(reaves[[1]]$is_home)
+  expect_equal(reaves[[1]]$minutes, 37)
+  expect_equal(reaves[[1]]$pts, 25L)
+  expect_equal(reaves[[1]]$fg3m, 3L)
+  expect_equal(reaves[[1]]$plus_minus, 8L)
+  expect_true(is.na(reaves[[1]]$rest_days))  # first appearance
+  expect_equal(reaves[[2]]$rest_days, 1L)    # 19th -> 21st
+  expect_equal(reaves[[3]]$rest_days, 0L)    # back-to-back
+  expect_true(is.na(reaves[[3]]$plus_minus))
+  json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
+  expect_true(grepl('"plus_minus": ?null', json))
+  expect_true(grepl('"rest_days": ?null', json))
+  den <- player_game_logs_payload(loaded, 2026L,
+                                  v1_meta("req_test", "snap-logs"),
+                                  team = "DEN")
+  expect_equal(den$data$logs_count, 1L)
+  expect_equal(den$data$logs[[1]]$team, "DEN")
+  # A raw frame without the box-score columns still maps: NA, not error.
+  thin <- map_player_logs(raw[, c("player_id", "player_name",
+                                  "team_abbreviation", "game_date",
+                                  "min", "pts")])
+  expect_true(all(is.na(thin$fgm)))
+  expect_true(all(is.na(thin$opponent)))
+})
