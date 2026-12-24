@@ -1,23 +1,22 @@
 # airball_api
 
-The airball numbers, over HTTP, so you don't need R to use them.
+The airball (my R package) numbers, over HTTP, for those who may prefer a normal API over using R.
 
 [airball](https://github.com/josedv82/airball) is my R package for
 schedule load: how far a team flew, how many time zones they crossed,
-how much rest they got, how that compares to tonight's opponent.
+how much rest they got, how that compares to today's opponent, etc
 Useful numbers, but only if you run R. This repo serves them as JSON
-so a dashboard, an app, or just a curious person with a browser can
-get at them.
+so a dashboard, an app, or just a curious person with a browser can explore and build on top of this.
 
-Live at https://airball-api.onrender.com. No key, no sign-up. Fair
+This is live at https://airball-api.onrender.com. No key, no sign-up. Just a
 warning: it runs on a free instance that goes to sleep when nobody's
 using it, so the first request can take up to a minute. After that
-it's quick.
+it's quicker.
 
 If you want to see what the data looks like as an actual report,
 that's the [Road Trip Report](https://josedv82.github.io/road-trip-report/)
 ([repo](https://github.com/josedv82/road-trip-report)). It reads from
-this API.
+this API. Just a silly example for demoing purposes.
 
 ## Try it
 
@@ -82,35 +81,28 @@ The old unversioned routes still work too (`/nba_travel`,
 The definitions matter more than the endpoints, so:
 
 - Rest is calendar days off. Back-to-back is 0. A season opener has
-  no previous game, so rest comes back `null` with a reason attached.
+  no previous game, so rest comes back `null` for that game.
   That's the rule everywhere here: unknown is `null`, never quietly
-  turned into zero. I have been bitten by that one too many times.
+  turned into zero.
 - Rest advantage is your rest minus tonight's opponent's rest.
   Positive means you're fresher. Travel and time-zone advantage work
   the same way.
 - Travel is straight-line distance between arenas. It's a load
   proxy. It is not the flight the team actually took, and it doesn't
   assume they went home between games unless the gap is long enough
-  that they almost certainly did.
+  that they almost certainly did (you can adjust this gap on your query in the R package)
 - Time-zone shift is signed hours, worked out at each tip-off, so
   daylight saving doesn't mess it up.
 - Density counts games in 7 and 14 day windows, back-to-backs,
   3-in-4, 4-in-6. Cumulative travel only shows up when the whole
-  window can actually be computed. No partial sums dressed up as
-  totals.
+  window can actually be computed.
 - Altitude is arena elevation. Denver is the only home venue above
   the 1,500 m flag. Salt Lake City is close but under.
 - Scores are in there for games already played (`W 112-104`, margin).
-  Handy, but they're outcomes. Keep them out of anything meant to
-  predict a game before it's played.
 
-Every response says where the data came from and which versions
-produced it, so if a number looks off you can trace it.
-
-And the obvious caveat: this is schedule load only. It doesn't know
+The obvious caveat: this is schedule load only. It doesn't know
 the actual flight plan, who slept badly, or anything else that
-happens inside a team. It describes the demand the schedule creates.
-The rest is coaching.
+happens inside a team. It describes the demand the schedule creates, only.
 
 ## Where it fits
 
@@ -122,14 +114,8 @@ Three small repos that I keep in sync:
 - [road-trip-report](https://github.com/josedv82/road-trip-report) —
   the report page that reads this API.
 
-The point of splitting it this way is boring but important: one set
-of definitions, used everywhere, instead of every project quietly
-re-deriving "rest" slightly differently.
-
 Schedule data comes via [hoopR](https://hoopr.sportsdataverse.org/)
-from the SportsDataverse folks. There's an NBA CDN option inside
-airball too, though that endpoint has opinions about programmatic
-access.
+from the SportsDataverse developers.
 
 ## Run your own
 
@@ -143,7 +129,7 @@ curl http://localhost:8000/v1/health
 
 Open an [issue](https://github.com/josedv82/airball_api/issues).
 If a number looks wrong, include the URL you called and the request
-id from the response. That saves us both a round of guessing.
+id from the response.
 
 MIT licence.
 
