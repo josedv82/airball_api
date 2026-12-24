@@ -1,6 +1,9 @@
 # Build the precomputed season cache in data/cache/.
-# Past seasons never change; the daily GitHub Actions job rebuilds
-# only the current season. Run manually for a backfill:
+# Past results never change, but engine fixes (venue table, local
+# dates, phase marking) do change past-season rows: rebuild every
+# season after such a fix. The daily GitHub Actions job rebuilds
+# only the current season; a push touching this script rebuilds
+# 2018-2026 (see .github/workflows/update-cache.yml). Run manually for a backfill:
 #   Rscript scripts/build_cache.R 2018 2019 ... 2026
 # No arguments = current season only.
 # Requires airball + hoopR (same stack as the API image).

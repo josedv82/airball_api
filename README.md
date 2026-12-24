@@ -102,6 +102,13 @@ The definitions matter more than the endpoints, so:
 - Altitude is arena elevation. Denver is the only home venue above
   the 1,500 m flag. Salt Lake City is close but under.
 - Scores are in there for games already played (`W 112-104`, margin).
+- Venue, city and date are the real ones: Austin and Manchester
+  showcase games, international games, the 2019-20 bubble in Lake
+  Buena Vista and Toronto's 2020-21 home games in Tampa all carry
+  their actual arena, coordinates and local date. The NBA Cup
+  championship game is `season_phase: "cup_final"` (it does not
+  count in the regular-season standings); All-Star weekend games
+  are not in the tables.
 
 The obvious caveat: this is schedule load only. It doesn't know
 the actual flight plan, who slept badly, or anything else that
