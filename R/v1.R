@@ -296,6 +296,48 @@ bool_or_null <- function(x) {
   if (length(x) != 1L || is.na(x)) NULL else isTRUE(x)
 }
 
+# Typed-NA variants for fields added 2026-12-24 (schedule / game-log
+# routes): a NULL list element serialises as {} under jsonlite, a
+# typed NA serialises as JSON null (serializer na = "null"), which
+# is what the contract promises. Older fields keep *_or_null for
+# shape compatibility with existing clients/tests.
+num_or_na <- function(x) {
+  if (length(x) != 1L || is.na(x)) NA_real_ else round(as.numeric(x), 1)
+}
+int_or_na <- function(x) {
+  if (length(x) != 1L || is.na(x)) NA_integer_ else as.integer(x)
+}
+chr_or_na <- function(x) {
+  if (length(x) != 1L || is.na(x) || !nzchar(as.character(x))) {
+    NA_character_
+  } else {
+    as.character(x)
+  }
+}
+# Coordinates need more than num_or_null's 1 decimal place.
+coord_or_na <- function(x) {
+  if (length(x) != 1L || is.na(x)) NA_real_ else round(as.numeric(x), 4)
+}
+
+# Engine Season is the label "2026-27" (older tables may carry the
+# start year). season = start-year integer, season_label = label;
+# running the label through int_or_null() was why season was null
+# in every /v1 game row (found 2026-12-24).
+season_start_year <- function(x) {
+  if (length(x) != 1L || is.na(x)) return(NA_integer_)
+  s <- trimws(as.character(x))
+  if (grepl("^\\d{4}", s)) as.integer(substr(s, 1, 4)) else NA_integer_
+}
+season_label_for <- function(x) {
+  year <- season_start_year(x)
+  if (is.na(year)) return(NA_character_)
+  if (is.character(x) && grepl("^\\d{4}-\\d{2}$", trimws(x))) {
+    trimws(x)
+  } else {
+    sprintf("%d-%02d", year, (year + 1L) %% 100L)
+  }
+}
+
 # Internal join key for a game, mirroring airball's game_key
 # (travel_features.R): hoopR fallback rows may have game_id_nba = NA,
 # so key on whichever ID is present, prefixed so an NBA ID can never
@@ -328,21 +370,46 @@ game_row <- function(r, opp_rest = NA_real_) {
     null_reasons$rest_days_calendar <-
       chr_or_null(r$rest_reason) %||% "unknown"
   }
+  # Additive fields (2026-12-24, Game Density web): names, scores,
+  # opponent rest, venue coordinates. Engine columns preferred;
+  # opponent rest falls back to the caller's lookup. Unplayed games
+  # carry NA scores/margin/result (JSON null), never 0.
+  score_for <- int_or_na(r$score_for)
+  score_against <- int_or_na(r$score_against)
+  result <- chr_or_na(r[["W/L"]])
+  if (is.na(result) && !is.na(score_for) && !is.na(score_against)) {
+    result <- if (score_for > score_against) "W" else "L"
+  }
+  opponent_rest <- num_or_na(r$opponent_rest_days)
+  if (is.na(opponent_rest)) opponent_rest <- num_or_na(opp_rest)
   list(
     game_id = display_game_id(r$game_id_nba, r$game_id_espn),
     game_id_nba = chr_or_null(r$game_id_nba),
     game_id_espn = chr_or_null(r$game_id_espn),
-    season = int_or_null(r$Season),
+    season = season_start_year(r$Season),
+    season_label = season_label_for(r$Season),
     season_phase = chr_or_null(r$season_phase),
     tipoff_utc = iso_utc(r$tipoff_utc),
     game_date_local = format(as.Date(r$Date), "%Y-%m-%d"),
     team = r$team_tricode,
+    team_name = chr_or_na(r$Team),
     opponent = r$opponent_tricode,
+    opponent_name = chr_or_na(r$Opponent),
     is_home = identical(r$Location, "Home"),
     is_neutral_site = isTRUE(r$is_neutral_site),
     venue_name = chr_or_null(r$Venue),
     venue_city = chr_or_null(r$City),
+    venue_lat = coord_or_na(r$Latitude),
+    venue_lon = coord_or_na(r$Longitude),
     venue_tz = chr_or_null(r$TZ),
+    score_for = score_for,
+    score_against = score_against,
+    margin = if (!is.na(int_or_na(r$margin))) int_or_na(r$margin)
+             else if (!is.na(score_for) && !is.na(score_against))
+               score_for - score_against
+             else NA_integer_,
+    result = result,
+    opponent_rest_days = opponent_rest,
     rest_days_calendar = rest,
     hours_since_prev_tipoff = num_or_null(r$hours_since_prev_tipoff),
     is_back_to_back = if (is.null(rest)) NULL else rest == 0,
@@ -359,6 +426,9 @@ game_row <- function(r, opp_rest = NA_real_) {
     tz_advantage_hours = num_or_null(r$tz_advantage_hours),
     games_in_prev_7d_incl = int_or_null(r$games_in_prev_7d_incl),
     games_in_prev_14d_incl = int_or_null(r$games_in_prev_14d_incl),
+    games_in_next_7d_incl = int_or_na(r$games_in_next_7d_incl),
+    games_in_next_14d_incl = int_or_na(r$games_in_next_14d_incl),
+    back_to_backs_in_prev_14d = int_or_na(r$back_to_backs_in_prev_14d),
     cumulative_travel_km_7d = num_or_null(r$cumulative_travel_km_7d),
     cumulative_travel_km_14d = num_or_null(r$cumulative_travel_km_14d),
     is_three_in_four = bool_or_null(r$is_three_in_four),
@@ -422,11 +492,11 @@ road_trip_payload <- function(features, team, start_date, days, meta) {
     for (i in 2:nrow(mine)) {
       legs[[length(legs) + 1L]] <- list(
         from_city = chr_or_null(mine$City[i - 1L]),
-        from_lat = num_or_null(mine$Latitude[i - 1L]),
-        from_lon = num_or_null(mine$Longitude[i - 1L]),
+        from_lat = coord_or_na(mine$Latitude[i - 1L]),
+        from_lon = coord_or_na(mine$Longitude[i - 1L]),
         to_city = chr_or_null(mine$City[i]),
-        to_lat = num_or_null(mine$Latitude[i]),
-        to_lon = num_or_null(mine$Longitude[i]),
+        to_lat = coord_or_na(mine$Latitude[i]),
+        to_lon = coord_or_na(mine$Longitude[i]),
         distance_km = num_or_null(mine$Distance_direct_km[i]),
         tz_offset_change_hours = num_or_null(mine[["Shift (hrs)"]][i]),
         arrive_for_game_id = display_game_id(mine$game_id_nba[i],
@@ -604,13 +674,55 @@ glance_payload <- function(features, team, start_date, days, meta) {
   )
 }
 
+# Full-season schedule, all teams (or one team): one game_row()
+# per team-game, same shape as road-trip games. Shaped data block
+# is cached per season+team+snapshot (the feature table itself is
+# already cached per season by load_feature_table()); meta is
+# attached fresh per request so request_id/generated_at stay true.
+.schedule_cache <- new.env(parent = emptyenv())
+
+schedule_payload <- function(features, season, meta, team = NULL,
+                             snapshot_id = NULL) {
+  key <- paste(season, team %||% "ALL", snapshot_id %||% "no-snapshot",
+               nrow(features),
+               sep = "|")
+  data <- .schedule_cache[[key]]
+  if (is.null(data)) {
+    opp_rest <- opponent_rest_lookup(features)
+    mine <- if (is.null(team)) features
+            else features[features$team_tricode == team, ]
+    mine <- mine[order(mine$tipoff_utc, mine$team_tricode), ]
+    games <- lapply(seq_len(nrow(mine)), function(i) {
+      r <- mine[i, ]
+      game_row(r, opp_rest = unname(
+        opp_rest[paste(game_key(r$game_id_nba, r$game_id_espn),
+                       r$opponent_tricode)] %||% NA_real_))
+    })
+    data <- list(
+      season = as.integer(season),
+      season_label = season_label_for(season),
+      team = if (is.null(team)) NA_character_ else team,
+      games_count = length(games),
+      games = games,
+      caveats = list(
+        "One row per team-game: each game appears twice, once per team.",
+        "Scores, margin and result are outcomes for games already played; null before tip-off. Keep them out of pre-game features.",
+        "Travel distances are great-circle venue-to-venue proxies, not flight routings."
+      )
+    )
+    .schedule_cache[[key]] <- data
+  }
+  list(data = data, meta = meta)
+}
+
 density_payload <- function(features, season, meta) {
   d <- airball::nba_density(features)
   rows <- lapply(seq_len(nrow(d)), function(i) {
     r <- d[i, ]
     list(game_id_nba = chr_or_null(r$game_id_nba),
          game_id_espn = chr_or_null(r$game_id_espn),
-         season = int_or_null(r$Season),
+         season = season_start_year(r$Season),
+         season_label = season_label_for(r$Season),
          date = format(as.Date(r$Date), "%Y-%m-%d"),
          team = chr_or_null(r$Team),
          opponent = chr_or_null(r$Opponent),
@@ -637,6 +749,12 @@ feature_dictionary_payload <- function(meta) {
          definition = "Team rest days minus opponent rest days; negative = less rested than opponent."),
     list(name = "is_back_to_back", unit = "boolean",
          definition = "rest_days_calendar == 0."),
+    list(name = "opponent_rest_days", unit = "days",
+         definition = "Opponent's whole calendar days off before this game; back-to-back = 0; null when the opponent had no previous game."),
+    list(name = "games_in_next_7d_incl", unit = "games",
+         definition = "Team games in the 7 calendar days starting with this game, this game included. games_in_next_14d_incl is the 14-day version."),
+    list(name = "score_for", unit = "points",
+         definition = "Points scored by the team. Outcome, not a pre-game feature: null before the game is played. score_against, margin and result (W/L) follow the same rule."),
     list(name = "player_rest_days", unit = "days",
          definition = "Calendar days since the player's previous appearance; null (no_previous_appearance) on his first appearance in the data."),
     list(name = "player_travel_km", unit = "km",
@@ -700,26 +818,83 @@ parse_minutes <- function(x) {
   out
 }
 
+# Opponent + home/away from the NBA-stats matchup string
+# ("DEN vs. LAL" home, "DEN @ LAL" away), when the loader carries
+# no explicit opponent column. Unknown shape -> NA, never guessed.
+parse_matchup <- function(matchup, team) {
+  matchup <- as.character(matchup)
+  opponent <- rep(NA_character_, length(matchup))
+  is_home <- rep(NA, length(matchup))
+  ok <- !is.na(matchup) & grepl("^[A-Za-z]+\\s+(vs\\.?|@)\\s+[A-Za-z]+",
+                                matchup)
+  if (any(ok)) {
+    parts <- regmatches(
+      matchup[ok],
+      regexec("^([A-Za-z]+)\\s+(vs\\.?|@)\\s+([A-Za-z]+)", matchup[ok]))
+    first <- normalize_team_code(vapply(parts, `[[`, "", 2L))
+    second <- normalize_team_code(vapply(parts, `[[`, "", 4L))
+    home <- vapply(parts, `[[`, "", 3L) != "@"
+    # The row's own team is normally first; trust the team column
+    # over position if they disagree.
+    own_first <- first == team[ok]
+    opponent[ok] <- ifelse(own_first, second, first)
+    is_home[ok] <- ifelse(own_first, home, !home)
+  }
+  list(opponent = opponent, is_home = is_home)
+}
+
 map_player_logs <- function(raw) {
   if (!is.data.frame(raw) || !nrow(raw)) {
     stop("hoopR player game logs are empty for this season.",
          call. = FALSE)
   }
+  num_col <- function(aliases) {
+    suppressWarnings(as.numeric(
+      pick_any(raw, aliases, required = FALSE)))
+  }
+  team <- normalize_team_code(pick_any(raw, c("team_abbreviation",
+                                              "TEAM_ABBREVIATION",
+                                              "team")))
+  # Full box-score line (2026-12-24): the hoopR loader already
+  # downloads it; it was being dropped here. Every column is
+  # optional-alias mapped, so a schema without it yields NA
+  # (JSON null downstream), not an error or a fabricated 0.
+  matchup <- parse_matchup(
+    pick_any(raw, c("matchup", "MATCHUP"), required = FALSE), team)
+  opponent <- normalize_team_code(pick_any(
+    raw, c("opponent_abbreviation", "OPPONENT_ABBREVIATION",
+           "opponent"), required = FALSE))
+  opponent[is.na(opponent) | !nzchar(opponent)] <-
+    matchup$opponent[is.na(opponent) | !nzchar(opponent)]
   out <- data.frame(
     player_id = as.character(pick_any(raw, c("player_id", "PLAYER_ID",
                                              "person_id", "athlete_id"))),
     player = as.character(pick_any(raw, c("player_name", "PLAYER_NAME",
                                           "player", "athlete_display_name"))),
-    team = normalize_team_code(pick_any(raw, c("team_abbreviation",
-                                               "TEAM_ABBREVIATION",
-                                               "team"))),
+    team = team,
+    opponent = opponent,
+    is_home = matchup$is_home,
     game_id_nba = as.character(pick_any(raw, c("game_id", "GAME_ID"),
                                         required = FALSE)),
     game_date = as.Date(pick_any(raw, c("game_date", "GAME_DATE"))),
     minutes = parse_minutes(pick_any(raw, c("min", "minutes", "MIN"),
                                      required = FALSE)),
-    points = suppressWarnings(as.numeric(
-      pick_any(raw, c("pts", "points", "PTS"), required = FALSE))),
+    points = num_col(c("pts", "points", "PTS")),
+    fgm = num_col(c("fgm", "FGM")),
+    fga = num_col(c("fga", "FGA")),
+    fg3m = num_col(c("fg3m", "FG3M")),
+    fg3a = num_col(c("fg3a", "FG3A")),
+    ftm = num_col(c("ftm", "FTM")),
+    fta = num_col(c("fta", "FTA")),
+    oreb = num_col(c("oreb", "OREB")),
+    dreb = num_col(c("dreb", "DREB")),
+    reb = num_col(c("reb", "REB")),
+    ast = num_col(c("ast", "AST")),
+    stl = num_col(c("stl", "STL")),
+    blk = num_col(c("blk", "BLK")),
+    tov = num_col(c("tov", "TOV", "to")),
+    pf = num_col(c("pf", "PF")),
+    plus_minus = num_col(c("plus_minus", "PLUS_MINUS")),
     stringsAsFactors = FALSE
   )
   out <- out[!is.na(out$player_id) & nzchar(out$player_id) &
@@ -823,6 +998,96 @@ players_payload <- function(logs_loaded, team, season, meta) {
     ),
     meta = meta
   )
+}
+
+# Season-long player game logs (2026-12-24, Game Density web):
+# one row per appearance, full box-score line where the hoopR
+# loader carries it. rest_days = calendar days off since the
+# player's previous appearance (back-to-back = 0), computed over
+# his full season before any team filter, so a traded player's
+# rest is still right; first appearance = null. Shaped data block
+# cached per season+team+snapshot like the schedule payload; the
+# underlying logs are already cached per season by
+# load_player_logs(). Missing box-score columns (older cached
+# shapes, synthetic fixtures) come back null, never 0.
+.game_logs_cache <- new.env(parent = emptyenv())
+
+player_game_logs_payload <- function(logs_loaded, season, meta,
+                                     team = NULL) {
+  key <- paste(season, team %||% "ALL",
+               logs_loaded$source_snapshot_id %||% "no-snapshot",
+               nrow(logs_loaded$logs),
+               sep = "|")
+  data <- .game_logs_cache[[key]]
+  if (is.null(data)) {
+    logs <- logs_loaded$logs
+    logs <- logs[order(logs$player_id, logs$game_date), ]
+    prev_date <- logs$game_date[c(NA_integer_,
+                                  seq_len(nrow(logs) - 1L))]
+    same_player <- c(FALSE, logs$player_id[-1L] ==
+                       logs$player_id[-nrow(logs)])
+    rest_days <- ifelse(same_player,
+                        pmax(0L, as.integer(logs$game_date - prev_date) - 1L),
+                        NA_integer_)
+    logs$rest_days <- rest_days
+    if (!is.null(team)) logs <- logs[logs$team == team, ]
+    logs <- logs[order(logs$game_date, logs$team, logs$player), ]
+    col <- function(name) {
+      if (name %in% names(logs)) logs[[name]]
+      else rep(NA, nrow(logs))
+    }
+    opponent <- col("opponent"); is_home <- col("is_home")
+    box <- lapply(c("game_id_nba", "fgm", "fga", "fg3m", "fg3a",
+                    "ftm", "fta", "oreb", "dreb", "reb", "ast",
+                    "stl", "blk", "tov", "pf", "plus_minus"), col)
+    names(box) <- c("game_id_nba", "fgm", "fga", "fg3m", "fg3a",
+                    "ftm", "fta", "oreb", "dreb", "reb", "ast",
+                    "stl", "blk", "tov", "pf", "plus_minus")
+    rows <- lapply(seq_len(nrow(logs)), function(i) {
+      list(
+        player_id = chr_or_na(logs$player_id[i]),
+        player_name = chr_or_na(logs$player[i]),
+        team = chr_or_na(logs$team[i]),
+        date = format(logs$game_date[i], "%Y-%m-%d"),
+        opponent = chr_or_na(opponent[i]),
+        is_home = if (length(is_home[i]) != 1L || is.na(is_home[i]))
+                    NA else isTRUE(is_home[i]),
+        game_id_nba = chr_or_na(box$game_id_nba[i]),
+        minutes = num_or_na(logs$minutes[i]),
+        pts = int_or_na(logs$points[i]),
+        fgm = int_or_na(box$fgm[i]),
+        fga = int_or_na(box$fga[i]),
+        fg3m = int_or_na(box$fg3m[i]),
+        fg3a = int_or_na(box$fg3a[i]),
+        ftm = int_or_na(box$ftm[i]),
+        fta = int_or_na(box$fta[i]),
+        oreb = int_or_na(box$oreb[i]),
+        dreb = int_or_na(box$dreb[i]),
+        reb = int_or_na(box$reb[i]),
+        ast = int_or_na(box$ast[i]),
+        stl = int_or_na(box$stl[i]),
+        blk = int_or_na(box$blk[i]),
+        tov = int_or_na(box$tov[i]),
+        pf = int_or_na(box$pf[i]),
+        plus_minus = int_or_na(box$plus_minus[i]),
+        rest_days = int_or_na(logs$rest_days[i])
+      )
+    })
+    data <- list(
+      season = as.integer(season),
+      season_label = season_label_for(season),
+      team = if (is.null(team)) NA_character_ else team,
+      logs_through = format(logs_loaded$logs_through, "%Y-%m-%d"),
+      logs_count = length(rows),
+      logs = rows,
+      caveats = list(
+        "Appearances only: a missing row is a DNP or a game after logs_through, not proof he did not travel.",
+        "rest_days is calendar days off since his previous appearance; null on his first appearance in the data."
+      )
+    )
+    .game_logs_cache[[key]] <- data
+  }
+  list(data = data, meta = meta)
 }
 
 haversine_km <- function(lat1, lon1, lat2, lon2) {

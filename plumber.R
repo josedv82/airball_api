@@ -247,6 +247,60 @@ function(team, season = NULL, res) {
           paste0("season=", season))
 }
 
+#* Full-season schedule, all teams (one row per team-game), or
+#* one team with ?team=. Same game-row shape as road-trip, with
+#* scores, opponent rest and venue coordinates.
+#* @param season Season start year or label, e.g. 2026 or 2026-27
+#* @param team Optional 3-letter tricode filter, e.g. LAL
+#* @get /v1/schedule
+function(season = NULL, team = NULL, res) {
+  request_id <- new_request_id()
+  season <- validate_season(season %||% airball_current_season(), request_id)
+  if (is_v1_error(season)) return(fail(res, season))
+  if (!is.null(team) && nzchar(team)) {
+    team <- validate_team(team, request_id)
+    if (is_v1_error(team)) return(fail(res, team))
+  } else {
+    team <- NULL
+  }
+  loaded <- load_feature_table(season, request_id)
+  if (is_v1_error(loaded)) return(fail(res, loaded))
+  meta <- v1_meta(request_id, loaded$source_snapshot_id,
+                  loaded$venue_table_version, loaded$is_provisional)
+  respond(res, schedule_payload(loaded$features, season, meta, team,
+                                loaded$source_snapshot_id),
+          request_id, season, loaded$source_snapshot_id,
+          "/v1/schedule",
+          paste0("season=", season,
+                 if (!is.null(team)) paste0("&team=", team) else ""))
+}
+
+#* Player game logs, full season: one row per appearance with the
+#* box-score line and rest since his previous appearance. All
+#* teams, or one team with ?team=.
+#* @param season Season start year or label, e.g. 2026 or 2026-27
+#* @param team Optional 3-letter tricode filter, e.g. DEN
+#* @get /v1/players/game-logs
+function(season = NULL, team = NULL, res) {
+  request_id <- new_request_id()
+  season <- validate_season(season %||% airball_current_season(), request_id)
+  if (is_v1_error(season)) return(fail(res, season))
+  if (!is.null(team) && nzchar(team)) {
+    team <- validate_team(team, request_id)
+    if (is_v1_error(team)) return(fail(res, team))
+  } else {
+    team <- NULL
+  }
+  logs <- load_player_logs(season, request_id)
+  if (is_v1_error(logs)) return(fail(res, logs))
+  meta <- v1_meta(request_id, logs$source_snapshot_id)
+  respond(res, player_game_logs_payload(logs, season, meta, team),
+          request_id, season, logs$source_snapshot_id,
+          "/v1/players/game-logs",
+          paste0("season=", season,
+                 if (!is.null(team)) paste0("&team=", team) else ""))
+}
+
 #* Density table, all teams.
 #* @param season Season start year or label
 #* @get /v1/schedule/density

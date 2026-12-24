@@ -57,6 +57,16 @@ Click a link, or call it from code. Everything comes back as JSON.
   comparison is the safe one.
 - [`/v1/teams/LAL/travel`](https://airball-api.onrender.com/v1/teams/LAL/travel)
   — season travel summary for one team.
+- [`/v1/schedule?season=2026`](https://airball-api.onrender.com/v1/schedule?season=2026)
+  — the full season, every team, one row per team-game: scores,
+  rest (yours and the opponent's), travel, time zones, density,
+  venue coordinates. `season` is the start year (2026 = 2026-27)
+  and defaults to the current season; `&team=LAL` narrows it to
+  one team.
+- [`/v1/players/game-logs?season=2026&team=DEN`](https://airball-api.onrender.com/v1/players/game-logs?season=2026&team=DEN)
+  — player game logs for the season: one row per appearance with
+  minutes, the full box-score line and rest since his previous
+  appearance. Drop `&team=` for every team.
 - [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)
   — density table, all teams.
 - [`/v1/features`](https://airball-api.onrender.com/v1/features) —
