@@ -24,6 +24,9 @@ Click a link, or call it from code. Everything comes back as JSON.
 
 - [`/v1/health`](https://airball-api.onrender.com/v1/health) — is it
   awake, and what versions are running.
+- [`/v1/ping`](https://airball-api.onrender.com/v1/ping) — just
+  `{"status":"ok"}`. The cheapest route here; it exists so a cron
+  can keep the free instance awake (see below).
 - [`/v1/teams/LAL/road-trip`](https://airball-api.onrender.com/v1/teams/LAL/road-trip)
   — a team's next stretch: games, legs, rest, density, pinch points.
   Swap `LAL` for any team code. `?days=7` changes the window
@@ -142,3 +145,15 @@ Actions job rebuilds the current season; the snapshot id in each
 response names the cache generation date, so you can see how fresh
 the data is. If a cache file is missing or stale, the API falls
 back to fetching live. `scripts/build_cache.R` rebuilds any season.
+
+## Keeping it awake
+
+Free Render instances spin down after 15 minutes without
+traffic, which is where that slow first request comes from.
+The fix that costs nothing is an external cron pinging
+`/v1/ping` every 10 minutes. One always-awake service uses
+720–744 of the workspace's 750 free instance hours a month,
+so this only works while it is the only free web service in
+the workspace. Setup (GitHub Actions or cron-job.org), the
+exact workflow file to paste, and the caveats are in
+[docs/keep-alive.md](docs/keep-alive.md).
