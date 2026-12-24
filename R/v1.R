@@ -338,6 +338,25 @@ season_label_for <- function(x) {
   }
 }
 
+# Vector variants for the full-season payloads: rows ship as a
+# data.frame, not a list of lists, because jsonlite serialises a
+# data.frame ~100x faster (measured 2026-12-24: 2,462 game rows
+# took 71s as a list live, 0.2s as a frame locally; all-teams
+# game logs timed out). JSON shape is identical: array of row
+# objects, NA -> null.
+col_vec <- function(df, name) {
+  if (name %in% names(df)) df[[name]] else rep(NA, nrow(df))
+}
+num_vec <- function(x) round(suppressWarnings(as.numeric(x)), 1)
+int_vec <- function(x) suppressWarnings(as.integer(x))
+chr_vec <- function(x) {
+  x <- as.character(x); x[!is.na(x) & !nzchar(x)] <- NA_character_; x
+}
+bool_vec <- function(x) {
+  out <- rep(NA, length(x)); ok <- !is.na(x); out[ok] <- as.logical(x[ok]); out
+}
+coord_vec <- function(x) round(suppressWarnings(as.numeric(x)), 4)
+
 # Internal join key for a game, mirroring airball's game_key
 # (travel_features.R): hoopR fallback rows may have game_id_nba = NA,
 # so key on whichever ID is present, prefixed so an NBA ID can never
@@ -684,25 +703,114 @@ glance_payload <- function(features, team, start_date, days, meta) {
 schedule_payload <- function(features, season, meta, team = NULL,
                              snapshot_id = NULL) {
   key <- paste(season, team %||% "ALL", snapshot_id %||% "no-snapshot",
-               nrow(features),
-               sep = "|")
+               nrow(features), sep = "|")
   data <- .schedule_cache[[key]]
   if (is.null(data)) {
-    opp_rest <- opponent_rest_lookup(features)
+    opp_lookup <- opponent_rest_lookup(features)
     mine <- if (is.null(team)) features
             else features[features$team_tricode == team, ]
     mine <- mine[order(mine$tipoff_utc, mine$team_tricode), ]
-    games <- lapply(seq_len(nrow(mine)), function(i) {
-      r <- mine[i, ]
-      game_row(r, opp_rest = unname(
-        opp_rest[paste(game_key(r$game_id_nba, r$game_id_espn),
-                       r$opponent_tricode)] %||% NA_real_))
+    n <- nrow(mine)
+    rest <- num_vec(col_vec(mine, "Rest"))
+    opponent_rest <- num_vec(col_vec(mine, "opponent_rest_days"))
+    lookup_rest <- unname(opp_lookup[paste(
+      game_key(col_vec(mine, "game_id_nba"),
+               col_vec(mine, "game_id_espn")),
+      mine$opponent_tricode)])
+    fill <- is.na(opponent_rest) & !is.na(lookup_rest)
+    opponent_rest[fill] <- round(as.numeric(lookup_rest[fill]), 1)
+    rest_adv <- num_vec(col_vec(mine, "rest_advantage_days"))
+    fill <- is.na(rest_adv) & !is.na(rest) & !is.na(opponent_rest)
+    rest_adv[fill] <- rest[fill] - opponent_rest[fill]
+    score_for <- int_vec(col_vec(mine, "score_for"))
+    score_against <- int_vec(col_vec(mine, "score_against"))
+    margin <- int_vec(col_vec(mine, "margin"))
+    fill <- is.na(margin) & !is.na(score_for) & !is.na(score_against)
+    margin[fill] <- score_for[fill] - score_against[fill]
+    result <- chr_vec(col_vec(mine, "W/L"))
+    fill <- is.na(result) & !is.na(score_for) & !is.na(score_against)
+    result[fill] <- ifelse(score_for[fill] > score_against[fill],
+                           "W", "L")
+    game_id_nba <- chr_vec(col_vec(mine, "game_id_nba"))
+    game_id_espn <- chr_vec(col_vec(mine, "game_id_espn"))
+    game_id <- game_id_nba
+    fill <- is.na(game_id); game_id[fill] <- game_id_espn[fill]
+    rest_reason <- chr_vec(col_vec(mine, "rest_reason"))
+    games <- data.frame(
+      game_id = game_id,
+      game_id_nba = game_id_nba,
+      game_id_espn = game_id_espn,
+      season = vapply(col_vec(mine, "Season"), season_start_year,
+                      integer(1)),
+      season_label = vapply(col_vec(mine, "Season"),
+                            season_label_for, character(1)),
+      season_phase = chr_vec(col_vec(mine, "season_phase")),
+      tipoff_utc = format(as.POSIXct(mine$tipoff_utc, tz = "UTC"),
+                          "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      game_date_local = format(as.Date(mine$Date), "%Y-%m-%d"),
+      team = chr_vec(mine$team_tricode),
+      team_name = chr_vec(col_vec(mine, "Team")),
+      opponent = chr_vec(mine$opponent_tricode),
+      opponent_name = chr_vec(col_vec(mine, "Opponent")),
+      is_home = mine$Location == "Home",
+      is_neutral_site = bool_vec(col_vec(mine, "is_neutral_site")) %in% TRUE,
+      venue_name = chr_vec(col_vec(mine, "Venue")),
+      venue_city = chr_vec(col_vec(mine, "City")),
+      venue_lat = coord_vec(col_vec(mine, "Latitude")),
+      venue_lon = coord_vec(col_vec(mine, "Longitude")),
+      venue_tz = chr_vec(col_vec(mine, "TZ")),
+      score_for = score_for,
+      score_against = score_against,
+      margin = margin,
+      result = result,
+      opponent_rest_days = opponent_rest,
+      rest_days_calendar = rest,
+      hours_since_prev_tipoff = num_vec(
+        col_vec(mine, "hours_since_prev_tipoff")),
+      is_back_to_back = ifelse(is.na(rest), NA, rest == 0),
+      travel_distance_km = num_vec(col_vec(mine, "Distance_direct_km")),
+      travel_distance_mi = num_vec(col_vec(mine, "Distance_direct")),
+      tz_offset_change_hours = num_vec(col_vec(mine, "Shift (hrs)")),
+      tz_direction = tolower(chr_vec(col_vec(mine, "Direction (E/W)"))),
+      rest_advantage_days = rest_adv,
+      rest_advantage_hours = num_vec(
+        col_vec(mine, "rest_advantage_hours")),
+      travel_advantage_km = num_vec(col_vec(mine, "travel_advantage_km")),
+      tz_advantage_hours = num_vec(col_vec(mine, "tz_advantage_hours")),
+      games_in_prev_7d_incl = int_vec(
+        col_vec(mine, "games_in_prev_7d_incl")),
+      games_in_prev_14d_incl = int_vec(
+        col_vec(mine, "games_in_prev_14d_incl")),
+      games_in_next_7d_incl = int_vec(
+        col_vec(mine, "games_in_next_7d_incl")),
+      games_in_next_14d_incl = int_vec(
+        col_vec(mine, "games_in_next_14d_incl")),
+      back_to_backs_in_prev_14d = int_vec(
+        col_vec(mine, "back_to_backs_in_prev_14d")),
+      cumulative_travel_km_7d = num_vec(
+        col_vec(mine, "cumulative_travel_km_7d")),
+      cumulative_travel_km_14d = num_vec(
+        col_vec(mine, "cumulative_travel_km_14d")),
+      is_three_in_four = bool_vec(col_vec(mine, "is_three_in_four")),
+      is_four_in_six = bool_vec(col_vec(mine, "is_four_in_six")),
+      venue_elevation_m = int_vec(col_vec(mine, "venue_elevation_m")),
+      elevation_change_m = int_vec(col_vec(mine, "elevation_change_m")),
+      is_high_altitude_venue = bool_vec(
+        col_vec(mine, "is_high_altitude_venue")),
+      model = rep(NA, n),
+      stringsAsFactors = FALSE
+    )
+    games$feature_null_reasons <- lapply(seq_len(n), function(i) {
+      if (!is.na(rest[i])) NA
+      else list(rest_days_calendar =
+                  if (is.na(rest_reason[i])) "unknown"
+                  else rest_reason[i])
     })
     data <- list(
       season = as.integer(season),
       season_label = season_label_for(season),
       team = if (is.null(team)) NA_character_ else team,
-      games_count = length(games),
+      games_count = nrow(games),
       games = games,
       caveats = list(
         "One row per team-game: each game appears twice, once per team.",
@@ -1032,53 +1140,40 @@ player_game_logs_payload <- function(logs_loaded, season, meta,
     logs$rest_days <- rest_days
     if (!is.null(team)) logs <- logs[logs$team == team, ]
     logs <- logs[order(logs$game_date, logs$team, logs$player), ]
-    col <- function(name) {
-      if (name %in% names(logs)) logs[[name]]
-      else rep(NA, nrow(logs))
-    }
-    opponent <- col("opponent"); is_home <- col("is_home")
-    box <- lapply(c("game_id_nba", "fgm", "fga", "fg3m", "fg3a",
-                    "ftm", "fta", "oreb", "dreb", "reb", "ast",
-                    "stl", "blk", "tov", "pf", "plus_minus"), col)
-    names(box) <- c("game_id_nba", "fgm", "fga", "fg3m", "fg3a",
-                    "ftm", "fta", "oreb", "dreb", "reb", "ast",
-                    "stl", "blk", "tov", "pf", "plus_minus")
-    rows <- lapply(seq_len(nrow(logs)), function(i) {
-      list(
-        player_id = chr_or_na(logs$player_id[i]),
-        player_name = chr_or_na(logs$player[i]),
-        team = chr_or_na(logs$team[i]),
-        date = format(logs$game_date[i], "%Y-%m-%d"),
-        opponent = chr_or_na(opponent[i]),
-        is_home = if (length(is_home[i]) != 1L || is.na(is_home[i]))
-                    NA else isTRUE(is_home[i]),
-        game_id_nba = chr_or_na(box$game_id_nba[i]),
-        minutes = num_or_na(logs$minutes[i]),
-        pts = int_or_na(logs$points[i]),
-        fgm = int_or_na(box$fgm[i]),
-        fga = int_or_na(box$fga[i]),
-        fg3m = int_or_na(box$fg3m[i]),
-        fg3a = int_or_na(box$fg3a[i]),
-        ftm = int_or_na(box$ftm[i]),
-        fta = int_or_na(box$fta[i]),
-        oreb = int_or_na(box$oreb[i]),
-        dreb = int_or_na(box$dreb[i]),
-        reb = int_or_na(box$reb[i]),
-        ast = int_or_na(box$ast[i]),
-        stl = int_or_na(box$stl[i]),
-        blk = int_or_na(box$blk[i]),
-        tov = int_or_na(box$tov[i]),
-        pf = int_or_na(box$pf[i]),
-        plus_minus = int_or_na(box$plus_minus[i]),
-        rest_days = int_or_na(logs$rest_days[i])
-      )
-    })
+    rows <- data.frame(
+      player_id = chr_vec(logs$player_id),
+      player_name = chr_vec(logs$player),
+      team = chr_vec(logs$team),
+      date = format(logs$game_date, "%Y-%m-%d"),
+      opponent = chr_vec(col_vec(logs, "opponent")),
+      is_home = bool_vec(col_vec(logs, "is_home")),
+      game_id_nba = chr_vec(col_vec(logs, "game_id_nba")),
+      minutes = num_vec(logs$minutes),
+      pts = int_vec(logs$points),
+      fgm = int_vec(col_vec(logs, "fgm")),
+      fga = int_vec(col_vec(logs, "fga")),
+      fg3m = int_vec(col_vec(logs, "fg3m")),
+      fg3a = int_vec(col_vec(logs, "fg3a")),
+      ftm = int_vec(col_vec(logs, "ftm")),
+      fta = int_vec(col_vec(logs, "fta")),
+      oreb = int_vec(col_vec(logs, "oreb")),
+      dreb = int_vec(col_vec(logs, "dreb")),
+      reb = int_vec(col_vec(logs, "reb")),
+      ast = int_vec(col_vec(logs, "ast")),
+      stl = int_vec(col_vec(logs, "stl")),
+      blk = int_vec(col_vec(logs, "blk")),
+      tov = int_vec(col_vec(logs, "tov")),
+      pf = int_vec(col_vec(logs, "pf")),
+      plus_minus = int_vec(col_vec(logs, "plus_minus")),
+      rest_days = int_vec(logs$rest_days),
+      stringsAsFactors = FALSE
+    )
     data <- list(
       season = as.integer(season),
       season_label = season_label_for(season),
       team = if (is.null(team)) NA_character_ else team,
       logs_through = format(logs_loaded$logs_through, "%Y-%m-%d"),
-      logs_count = length(rows),
+      logs_count = nrow(rows),
       logs = rows,
       caveats = list(
         "Appearances only: a missing row is a DNP or a game after logs_through, not proof he did not travel.",

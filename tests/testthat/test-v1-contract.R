@@ -440,8 +440,7 @@ test_that("schedule payload: extended game rows, season fixed, team filter", {
   expect_equal(d$season_label, "2026-27")
   expect_true(is.na(d$team))
   expect_equal(d$games_count, 3L)
-  g <- Filter(function(x) x$team == "LAL" && x$score_for %in% 109L,
-              d$games)[[1]]
+  g <- d$games[d$games$team == "LAL" & d$games$score_for %in% 109L, ]
   expect_equal(g$season, 2026L)  # was null: label through int_or_null
   expect_equal(g$season_label, "2026-27")
   expect_equal(g$team_name, "Los Angeles Lakers")
@@ -456,8 +455,8 @@ test_that("schedule payload: extended game rows, season fixed, team filter", {
   expect_equal(g$games_in_next_7d_incl, 3L)
   expect_equal(g$games_in_next_14d_incl, 7L)
   # Unplayed: null scores/result in JSON, never 0 or {}.
-  unplayed <- Filter(function(x) is.na(x$score_for), d$games)[[1]]
-  expect_true(is.na(unplayed$result))
+  unplayed <- d$games[is.na(d$games$score_for), ]
+  expect_true(all(is.na(unplayed$result)))
   json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
   expect_true(grepl('"score_for": ?null', json))
   expect_true(grepl('"season": ?2026', json))
@@ -465,7 +464,7 @@ test_that("schedule payload: extended game rows, season fixed, team filter", {
   lal <- schedule_payload(feats, 2026L, v1_meta("req_test", "snap-sched"),
                           team = "LAL", snapshot_id = "snap-sched")
   expect_equal(lal$data$games_count, 2L)
-  expect_true(all(vapply(lal$data$games, `[[`, "", "team") == "LAL"))
+  expect_true(all(lal$data$games$team == "LAL"))
 })
 
 test_that("player game logs: box line mapped, opponent, rest, team filter", {
@@ -505,19 +504,19 @@ test_that("player game logs: box line mapped, opponent, rest, team filter", {
   expect_equal(d$season_label, "2026-27")
   expect_true(is.na(d$team))
   expect_equal(d$logs_count, 4L)
-  reaves <- Filter(function(r) r$player_id == "1630559", d$logs)
-  expect_equal(reaves[[1]]$player_name, "Austin Reaves")
-  expect_equal(reaves[[1]]$date, "2026-12-19")
-  expect_equal(reaves[[1]]$opponent, "IND")
-  expect_true(reaves[[1]]$is_home)
-  expect_equal(reaves[[1]]$minutes, 37)
-  expect_equal(reaves[[1]]$pts, 25L)
-  expect_equal(reaves[[1]]$fg3m, 3L)
-  expect_equal(reaves[[1]]$plus_minus, 8L)
-  expect_true(is.na(reaves[[1]]$rest_days))  # first appearance
-  expect_equal(reaves[[2]]$rest_days, 1L)    # 19th -> 21st
-  expect_equal(reaves[[3]]$rest_days, 0L)    # back-to-back
-  expect_true(is.na(reaves[[3]]$plus_minus))
+  reaves <- d$logs[d$logs$player_id == "1630559", ]
+  expect_equal(reaves$player_name[1], "Austin Reaves")
+  expect_equal(reaves$date[1], "2026-12-19")
+  expect_equal(reaves$opponent[1], "IND")
+  expect_true(reaves$is_home[1])
+  expect_equal(reaves$minutes[1], 37)
+  expect_equal(reaves$pts[1], 25L)
+  expect_equal(reaves$fg3m[1], 3L)
+  expect_equal(reaves$plus_minus[1], 8L)
+  expect_true(is.na(reaves$rest_days[1]))  # first appearance
+  expect_equal(reaves$rest_days[2], 1L)    # 19th -> 21st
+  expect_equal(reaves$rest_days[3], 0L)    # back-to-back
+  expect_true(is.na(reaves$plus_minus[3]))
   json <- jsonlite::toJSON(payload, auto_unbox = TRUE, na = "null")
   expect_true(grepl('"plus_minus": ?null', json))
   expect_true(grepl('"rest_days": ?null', json))
@@ -525,7 +524,7 @@ test_that("player game logs: box line mapped, opponent, rest, team filter", {
                                   v1_meta("req_test", "snap-logs"),
                                   team = "DEN")
   expect_equal(den$data$logs_count, 1L)
-  expect_equal(den$data$logs[[1]]$team, "DEN")
+  expect_equal(den$data$logs$team[1], "DEN")
   # A raw frame without the box-score columns still maps: NA, not error.
   thin <- map_player_logs(raw[, c("player_id", "player_name",
                                   "team_abbreviation", "game_date",
