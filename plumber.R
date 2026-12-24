@@ -71,6 +71,19 @@ fail <- function(res, err) {
   err$body
 }
 
+#* Keep-alive ping. Deliberately the cheapest route in the API:
+#* no upstream fetch, no cache lookup, no version read, tiny body.
+#* An external cron (see docs/keep-alive.md) hits this every
+#* 10 minutes so the free Render instance does not spin down
+#* after 15 minutes without inbound traffic. Use /v1/health
+#* when you actually want versions and cache state.
+#* @get /v1/ping
+function(res) {
+  res$setHeader("Access-Control-Allow-Origin", "*")
+  res$setHeader("Cache-Control", "no-store")
+  list(status = "ok")
+}
+
 #* Liveness and versions. Live hoopR path verified 2026-12-22.
 #* @get /v1/health
 function(res) {
@@ -331,7 +344,8 @@ function(res) {
 #* @get /
 function() {
   list(api = "airball_api", version = API_VERSION,
-       docs = "/__docs__/", health = "/v1/health")
+       docs = "/__docs__/", health = "/v1/health",
+       ping = "/v1/ping")
 }
 
 #* @get /nba_travel
