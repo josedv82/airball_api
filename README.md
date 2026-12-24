@@ -107,8 +107,10 @@ The definitions matter more than the endpoints, so:
   Buena Vista and Toronto's 2020-21 home games in Tampa all carry
   their actual arena, coordinates and local date. The NBA Cup
   championship game is `season_phase: "cup_final"` (it does not
-  count in the regular-season standings); All-Star weekend games
-  are not in the tables.
+  count in the regular-season standings); play-in games are
+  `season_phase: "play_in"`, fetched from ESPN's scoreboard because
+  the hoopR loader omits them, and count for rest and travel only;
+  All-Star weekend games are not in the tables.
 
 The obvious caveat: this is schedule load only. It doesn't know
 the actual flight plan, who slept badly, or anything else that
