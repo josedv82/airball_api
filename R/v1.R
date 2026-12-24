@@ -165,6 +165,65 @@ v1_cache_control <- function(season = NULL) {
 .warm_state$last_warm_at <- NULL
 .warm_state$last_warm_error <- NULL
 
+# --- precomputed season cache (data/cache/) -------------------------------
+# Past games never change, so season tables are precomputed into
+# data/cache/*.csv by scripts/build_cache.R (daily GitHub Actions job
+# for the current season; backfill 2018-19 onward committed). The API
+# reads those files first and only falls back to a live hoopR fetch
+# when a file is missing, or the current-season file is >48h old and
+# a live refresh succeeds. Provenance snapshot ids name the cache
+# generation date, never pretend to be live. AIRBALL_API_CACHE=0
+# disables. Free: GitHub repo storage + Actions minutes.
+.cache_manifest <- new.env(parent = emptyenv())
+
+cache_dir <- function() {
+  d <- Sys.getenv("AIRBALL_API_CACHE_DIR", "data/cache")
+  if (dir.exists(d)) d else NULL
+}
+
+cache_manifest <- function() {
+  if (!is.null(.cache_manifest$value)) return(.cache_manifest$value)
+  d <- cache_dir(); if (is.null(d)) return(NULL)
+  f <- file.path(d, "manifest.json")
+  if (!file.exists(f)) return(NULL)
+  m <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                error = function(e) NULL)
+  .cache_manifest$value <- m
+  m
+}
+
+# Read one cached table, restoring Date/POSIXct/logical columns.
+read_cached_table <- function(kind, season) {
+  if (Sys.getenv("AIRBALL_API_CACHE", "1") == "0") return(NULL)
+  m <- cache_manifest(); if (is.null(m)) return(NULL)
+  entry <- m$seasons[[as.character(season)]][[kind]]
+  if (is.null(entry) || is.null(entry$file)) return(NULL)
+  f <- file.path(cache_dir(), entry$file)
+  if (!file.exists(f)) return(NULL)
+  df <- tryCatch(utils::read.csv(f, stringsAsFactors = FALSE,
+                                 check.names = FALSE),
+                 error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  for (nm in names(df)) {
+    x <- df[[nm]]
+    if (!is.character(x)) next
+    vals <- x[!is.na(x) & nzchar(x)]
+    if (length(vals) && all(grepl("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", vals)))
+      df[[nm]] <- as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    else if (length(vals) && all(grepl("^\\d{4}-\\d{2}-\\d{2}$", vals)) &&
+             grepl("date|Date|Seen|seen", nm))
+      df[[nm]] <- as.Date(x)
+    else if (length(vals) && all(vals %in% c("TRUE", "FALSE")))
+      df[[nm]] <- x == "TRUE"
+  }
+  generated <- m$seasons[[as.character(season)]]$generated_at %||% m$generated_at
+  list(data = df, entry = entry, generated_at = generated,
+       age_hours = as.numeric(difftime(
+         Sys.time(),
+         as.POSIXct(generated, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         units = "hours")))
+}
+
 # Additive health signal: is the season data cached, and is a
 # startup warm in flight? Lets clients (and the report loader)
 # explain a slow first request instead of guessing.
@@ -189,6 +248,23 @@ load_feature_table <- function(season, request_id) {
     if (!is.null(hit) &&
         as.numeric(difftime(Sys.time(), hit$loaded_at, units = "secs")) < ttl) {
       return(hit$value)
+    }
+  }
+  if (!nzchar(fixture)) {
+    cached <- read_cached_table("features", season)
+    fresh_enough <- !is.null(cached) &&
+      (season < airball_current_season() || cached$age_hours <= 48)
+    if (fresh_enough) {
+      result <- list(
+        features = cached$data,
+        source_snapshot_id = paste0("cached-features-", season, "-",
+                                    cached$generated_at, "-",
+                                    nrow(cached$data), "rows"),
+        is_provisional = season >= airball_current_season(),
+        venue_table_version = cached$entry$venue_table_version)
+      .feature_cache[[as.character(season)]] <-
+        list(value = result, loaded_at = Sys.time())
+      return(result)
     }
   }
   message("airball_api: loading schedule features for season ",
@@ -1025,6 +1101,23 @@ load_player_logs <- function(season, request_id) {
       return(hit$value)
     }
   }
+  if (!nzchar(fixture)) {
+    cached <- read_cached_table("player_logs", season)
+    fresh_enough <- !is.null(cached) &&
+      (season < airball_current_season() || cached$age_hours <= 48)
+    if (fresh_enough) {
+      logs <- cached$data
+      logs$game_date <- as.Date(logs$game_date)
+      result <- list(
+        logs = logs,
+        source_snapshot_id = paste0("cached-player-logs-", season, "-",
+                                    cached$generated_at),
+        logs_through = max(logs$game_date))
+      .player_cache[[as.character(season)]] <-
+        list(value = result, loaded_at = Sys.time())
+      return(result)
+    }
+  }
   message("airball_api: loading player game logs for season ",
           season, " (request ", request_id, ")")
   load_started <- Sys.time()
@@ -1816,7 +1909,22 @@ fetch_injury_transactions <- function(team, window_start, window_end,
   result <- tryCatch({
     raw <- NULL
     via <- NULL
-    if (requireNamespace("airball", quietly = TRUE)) {
+    # Cached official-report spells for overlapping seasons first.
+    seasons <- seq.int(airball_current_season(fetch_from),
+                       airball_current_season(fetch_to))
+    cached_frames <- lapply(seasons, function(s) {
+      c <- read_cached_table("injuries", s)
+      if (is.null(c)) return(NULL)
+      d <- c$data
+      d$Date <- as.Date(d$Date)
+      d[d$Team == nickname & d$Date >= fetch_from & d$Date <= fetch_to, ]
+    })
+    cached_frames <- Filter(Negate(is.null), cached_frames)
+    if (length(cached_frames)) {
+      raw <- do.call(rbind, cached_frames)
+      via <- "cached official injury reports (daily cache)"
+    }
+    if (is.null(raw) && requireNamespace("airball", quietly = TRUE)) {
       # nba_injuries() has no timeout of its own and swallows
       # errors into NA; bound it and validate the shape.
       setTimeLimit(elapsed = 90, transient = TRUE)
@@ -1853,7 +1961,7 @@ fetch_injury_transactions <- function(team, window_start, window_end,
         team_nickname = nickname, name_acquired = NA_character_,
         name_relinquished = normalize_player_name(raw$Player),
         ongoing_candidate = TRUE, stringsAsFactors = FALSE)
-      via <- "NBA official injury report PDFs"
+      if (is.null(via) || !grepl("cached", via)) via <- "NBA official injury report PDFs"
     }
     list(
       available = TRUE, rows = rows, events = events, via = via,
