@@ -14,9 +14,9 @@ using it, so the first request can take up to a minute. After that
 it's quicker.
 
 If you want to see what the data looks like as an actual report,
-that's the [Road Trip Report](https://josedv82.github.io/road-trip-report/)
-([repo](https://github.com/josedv82/road-trip-report)). It reads from
-this API. Just a silly example for demoing purposes.
+that's [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
+([repo](https://github.com/josedv82/NBA-Game-Density-App)), including
+Team, Next stretch, the old Road Trip Report. It reads from this API.
 
 ## Try it
 
@@ -118,13 +118,19 @@ happens inside a team. It describes the demand the schedule creates, only.
 
 ## Where it fits
 
-Three small repos that I keep in sync:
+The repos that I keep in sync:
 
 - [airball](https://github.com/josedv82/airball) — the engine. Raw
   tables, every team, every game, if you want to do your own thing.
 - airball_api — this repo. The same numbers over HTTP.
-- [road-trip-report](https://github.com/josedv82/road-trip-report) —
-  the report page that reads this API.
+- [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
+  ([repo](https://github.com/josedv82/NBA-Game-Density-App)) — the one
+  app that reads this API: density, next stretch and win chance. The
+  old Road Trip Report site forwards into it.
+- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
+  — the win-chance model behind the app.
+
+Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
 
 Schedule data comes via [hoopR](https://hoopr.sportsdataverse.org/)
 from the SportsDataverse developers.
