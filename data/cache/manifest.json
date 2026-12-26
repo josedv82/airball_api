@@ -11,11 +11,15 @@
         "rows": 27862,
         "logs_through": "2019-06-13"
       },
-      "injuries": {
-        "file": "injuries_2018.csv",
-        "rows": 1239
+      "injury_report": {
+        "file": "injury_report_2018.csv",
+        "rows": 6981,
+        "report_time": "2019-10-01T00:30:00Z",
+        "live_check": null,
+        "out_but_played": 5,
+        "without_list": 0
       },
-      "generated_at": "2026-12-24T14:55:02Z"
+      "generated_at": "2026-12-26T05:45:36Z"
     },
     "2019": {
       "features": {
@@ -28,11 +32,15 @@
         "rows": 24087,
         "logs_through": "2020-10-11"
       },
-      "injuries": {
-        "file": "injuries_2019.csv",
-        "rows": 1983
+      "injury_report": {
+        "file": "injury_report_2019.csv",
+        "rows": 10620,
+        "report_time": "2020-10-11T21:30:00Z",
+        "live_check": null,
+        "out_but_played": 7,
+        "without_list": 4
       },
-      "generated_at": "2026-12-24T16:15:26Z"
+      "generated_at": "2026-12-26T05:45:52Z"
     },
     "2020": {
       "features": {
@@ -45,11 +53,15 @@
         "rows": 24918,
         "logs_through": "2021-07-20"
       },
-      "injuries": {
-        "file": "injuries_2020.csv",
-        "rows": 1687
+      "injury_report": {
+        "file": "injury_report_2020.csv",
+        "rows": 9409,
+        "report_time": "2021-08-17T17:30:00Z",
+        "live_check": null,
+        "out_but_played": 0,
+        "without_list": 1
       },
-      "generated_at": "2026-12-24T16:15:39Z"
+      "generated_at": "2026-12-26T05:46:07Z"
     },
     "2021": {
       "features": {
@@ -62,11 +74,15 @@
         "rows": 27931,
         "logs_through": "2022-06-16"
       },
-      "injuries": {
-        "file": "injuries_2021.csv",
-        "rows": 2366
+      "injury_report": {
+        "file": "injury_report_2021.csv",
+        "rows": 13243,
+        "report_time": "2022-07-17T04:30:00Z",
+        "live_check": null,
+        "out_but_played": 2,
+        "without_list": 0
       },
-      "generated_at": "2026-12-24T16:15:56Z"
+      "generated_at": "2026-12-26T05:46:27Z"
     },
     "2022": {
       "features": {
@@ -79,11 +95,15 @@
         "rows": 27623,
         "logs_through": "2023-06-12"
       },
-      "injuries": {
-        "file": "injuries_2022.csv",
-        "rows": 2191
+      "injury_report": {
+        "file": "injury_report_2022.csv",
+        "rows": 12159,
+        "report_time": "2023-07-17T04:30:00Z",
+        "live_check": null,
+        "out_but_played": 4,
+        "without_list": 2
       },
-      "generated_at": "2026-12-24T16:16:14Z"
+      "generated_at": "2026-12-26T05:46:46Z"
     },
     "2023": {
       "features": {
@@ -96,11 +116,15 @@
         "rows": 28086,
         "logs_through": "2024-06-17"
       },
-      "injuries": {
-        "file": "injuries_2023.csv",
-        "rows": 2225
+      "injury_report": {
+        "file": "injury_report_2023.csv",
+        "rows": 13567,
+        "report_time": "2024-07-22T04:30:00Z",
+        "live_check": null,
+        "out_but_played": 2,
+        "without_list": 2
       },
-      "generated_at": "2026-12-24T16:16:31Z"
+      "generated_at": "2026-12-26T05:47:05Z"
     },
     "2024": {
       "features": {
@@ -113,11 +137,15 @@
         "rows": 28110,
         "logs_through": "2025-06-22"
       },
-      "injuries": {
-        "file": "injuries_2024.csv",
-        "rows": 2510
+      "injury_report": {
+        "file": "injury_report_2024.csv",
+        "rows": 14661,
+        "report_time": "2025-07-20T04:30:00Z",
+        "live_check": null,
+        "out_but_played": 1,
+        "without_list": 2
       },
-      "generated_at": "2026-12-24T16:16:49Z"
+      "generated_at": "2026-12-26T05:47:25Z"
     },
     "2025": {
       "features": {
@@ -130,11 +158,15 @@
         "rows": 28572,
         "logs_through": "2026-06-13"
       },
-      "injuries": {
-        "file": "injuries_2025.csv",
-        "rows": 2669
+      "injury_report": {
+        "file": "injury_report_2025.csv",
+        "rows": 14501,
+        "report_time": "2026-07-19T04:00:00Z",
+        "live_check": null,
+        "out_but_played": 0,
+        "without_list": 2
       },
-      "generated_at": "2026-12-24T16:17:10Z"
+      "generated_at": "2026-12-26T05:47:46Z"
     },
     "2026": {
       "features": {
@@ -147,12 +179,16 @@
         "rows": 9956,
         "logs_through": "2026-12-23"
       },
-      "injuries": {
-        "file": "injuries_2026.csv",
-        "rows": 878
+      "injury_report": {
+        "file": "injury_report_2026.csv",
+        "rows": 4647,
+        "report_time": "2026-12-26T05:45:00Z",
+        "live_check": true,
+        "out_but_played": 0,
+        "without_list": 0
       },
-      "generated_at": "2026-12-25T16:45:36Z"
+      "generated_at": "2026-12-26T05:48:02Z"
     }
   },
-  "generated_at": "2026-12-25T16:45:36Z"
+  "generated_at": "2026-12-26T05:48:02Z"
 }
