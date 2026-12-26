@@ -109,7 +109,7 @@ function(team, from = NULL, days = 14, res) {
   request_id <- new_request_id()
   team <- validate_team(team, request_id)
   if (is_v1_error(team)) return(fail(res, team))
-  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+  start <- validate_date(from %||% format(us_today()),
                          "from", request_id)
   if (is_v1_error(start)) return(fail(res, start))
   days <- validate_days(days, request_id)
@@ -136,7 +136,7 @@ function(team, from = NULL, days = 14, res) {
   request_id <- new_request_id()
   team <- validate_team(team, request_id)
   if (is_v1_error(team)) return(fail(res, team))
-  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+  start <- validate_date(from %||% format(us_today()),
                          "from", request_id)
   if (is_v1_error(start)) return(fail(res, start))
   days <- validate_days(days, request_id)
@@ -185,7 +185,7 @@ function(team, from = NULL, days = 14, res) {
   request_id <- new_request_id()
   team <- validate_team(team, request_id)
   if (is_v1_error(team)) return(fail(res, team))
-  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+  start <- validate_date(from %||% format(us_today()),
                          "from", request_id)
   if (is_v1_error(start)) return(fail(res, start))
   days <- validate_days(days, request_id)
@@ -219,7 +219,7 @@ function(team, player_id, from = NULL, days = 14, res) {
   request_id <- new_request_id()
   team <- validate_team(team, request_id)
   if (is_v1_error(team)) return(fail(res, team))
-  start <- validate_date(from %||% format(Sys.Date(), "%Y-%m-%d"),
+  start <- validate_date(from %||% format(us_today()),
                          "from", request_id)
   if (is_v1_error(start)) return(fail(res, start))
   days <- validate_days(days, request_id)
@@ -424,10 +424,12 @@ function(start_season = NULL, end_season = NULL, team = NULL) {
 
 #* @get /nba_player_travel
 function(start_season = NULL, end_season = NULL, team = NULL) {
+  start <- if (is.null(start_season)) NULL else as.integer(start_season)
+  end <- if (is.null(end_season)) NULL else as.integer(end_season)
+  # The travel comes from the cache: working it out here takes minutes.
   airball::nba_player_travel(
-    start_season = if (is.null(start_season)) NULL else as.integer(start_season),
-    end_season = if (is.null(end_season)) NULL else as.integer(end_season),
-    team = team)
+    start_season = start, end_season = end, team = team,
+    travel = legacy_travel_cached(start_season = start, end_season = end))
 }
 
 #* @get /nba_density
@@ -438,7 +440,7 @@ function(start_season = NULL, end_season = NULL) {
 }
 
 #* @get /nba_injuries
-function(start_date = format(Sys.Date() - 13L), end_date = format(Sys.Date()),
+function(start_date = format(us_today() - 13L), end_date = format(us_today()),
          team = "", player = "") {
   out <- airball::nba_injuries(start_date = start_date,
                                end_date = end_date, team = team,

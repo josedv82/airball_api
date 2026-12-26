@@ -151,9 +151,7 @@ injury_report_payload <- function(loaded, season, meta, team = NULL,
 # Who is out now: for each team the newest game it has filed for.
 # `next_game` says whether that game is still to come.
 injury_current_payload <- function(loaded, meta, team = NULL,
-                                   today = as.Date(format(
-                                     Sys.time(), "%Y-%m-%d",
-                                     tz = "America/New_York"))) {
+                                   today = us_today()) {
   rows <- loaded$rows
   if (!is.null(team)) rows <- rows[rows$Team == team, ]
   filed <- rows[rows$Filed, ]

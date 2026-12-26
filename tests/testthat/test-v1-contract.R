@@ -390,3 +390,11 @@ test_that("player game logs: box line mapped, opponent, rest, team filter", {
   expect_true(all(is.na(thin$fgm)))
   expect_true(all(is.na(thin$opponent)))
 })
+
+test_that("without `from`, the window starts today in the US", {
+  # 25 December, 19:30 in New York: the server is already on the 26th.
+  expect_equal(us_today(as.POSIXct("2026-12-26 00:30:00", tz = "UTC")),
+               as.Date("2026-12-25"))
+  expect_equal(us_today(as.POSIXct("2026-12-26 05:30:00", tz = "UTC")),
+               as.Date("2026-12-26"))
+})
