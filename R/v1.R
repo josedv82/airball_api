@@ -78,6 +78,12 @@ validate_team <- function(team, request_id) {
   team
 }
 
+# Today in the US. The server runs on UTC, where the next day starts at
+# 7 pm in New York (8 pm in summer), before most games of the night.
+us_today <- function(now = Sys.time()) {
+  as.Date(format(now, "%Y-%m-%d", tz = "America/New_York"))
+}
+
 validate_date <- function(x, param, request_id) {
   x <- as.character(x %||% "")
   d <- as.Date(x, format = "%Y-%m-%d")
