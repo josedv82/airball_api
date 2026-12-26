@@ -1,7 +1,10 @@
 name: Update season cache
 on:
   schedule:
+    # 09:30 UTC after the last games. 15:10 UTC after the season file with
+    # the injury reports is updated, usually around 14:40.
     - cron: "30 9 * * *"
+    - cron: "10 15 * * *"
   workflow_dispatch:
     inputs:
       seasons:
@@ -26,6 +29,9 @@ jobs:
             any::hoopR
             github::josedv82/airball
           needs: cache
+      - name: Install pdftotext
+        # airball reads the NBA's newest injury report, a PDF.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Rebuild cache
         run: Rscript scripts/build_cache.R ${{ inputs.seasons }}
       - name: Commit if changed

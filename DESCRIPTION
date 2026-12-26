@@ -1,7 +1,7 @@
 Package: myapi
 Type: Package
 Title: Airball API
-Version: 0.3.0
+Version: 0.4.0
 Authors@R: person(given = "Jose", family = "Fernandez",
     role = c("aut", "cre"),
     email = "40781886+josedv82@users.noreply.github.com")
@@ -10,11 +10,8 @@ Remotes:
     josedv82/airball
 Imports:
     plumber,
-    airball (>= 2.0.0),
-    dplyr,
-    httr2,
-    jsonlite,
-    xml2
+    airball (>= 2.1.0),
+    jsonlite
 Suggests:
     testthat (>= 3.0.0),
     withr
