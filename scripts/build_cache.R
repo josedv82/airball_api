@@ -2,13 +2,14 @@
 # Past results never change, but engine fixes (venue table, local
 # dates, phase marking) do change past-season rows: rebuild every
 # season after such a fix. The daily GitHub Actions job rebuilds
-# only the current season; a push touching this script rebuilds
-# 2018-2026 (see .github/workflows/update-cache.yml). Run manually for a backfill:
+# only the current season. For all of them run the workflow "Update
+# season cache" by hand with the seasons, or here:
 #   Rscript scripts/build_cache.R 2018 2019 ... 2026
 # No arguments = current season only.
 # Requires airball + hoopR (same stack as the API image).
 suppressPackageStartupMessages({library(airball); library(hoopR)})
-source("R/v1.R")  # map_player_logs(), airball_current_season()
+source("R/v1.R")        # map_player_logs(), airball_current_season()
+source("R/injuries.R")  # check_injury_report()
 
 args <- commandArgs(trailingOnly = TRUE)
 seasons <- if (length(args)) as.integer(args) else airball_current_season()
@@ -44,14 +45,28 @@ for (season in seasons) {
     file = sprintf("player_logs_%d.csv", season),
     rows = write_csv(logs, file.path("data/cache", sprintf("player_logs_%d.csv", season))),
     logs_through = format(max(logs$game_date), "%Y-%m-%d"))
-  # Injuries: official-report spells for the season window.
-  inj <- airball::nba_injuries(
-    start_date = sprintf("%d-10-01", season),
-    end_date = sprintf("%d-06-30", season + 1L))
-  if (!is.data.frame(inj)) inj <- data.frame()
-  entry$injuries <- list(
-    file = sprintf("injuries_%d.csv", season),
-    rows = write_csv(inj, file.path("data/cache", sprintf("injuries_%d.csv", season))))
+  # Injury report: the last version for every game, all statuses.
+  report <- airball::nba_injury_report(season = season)
+  check <- check_injury_report(report, logs, feats)
+  message("cache: injury report ", season, ": ", check$out,
+          " players out, ", check$out_but_played, " of them played; ",
+          check$without_list, " of ", check$team_games,
+          " team games without a list")
+  if (!check$ok) {
+    stop("The injury report does not match the box scores: ",
+         paste(check$examples, collapse = "; "), call. = FALSE)
+  }
+  # TRUE, FALSE, or the last known answer when no PDF could be read.
+  live_check <- attr(report, "live_check")
+  if (is.na(live_check)) {
+    live_check <- manifest$seasons[[as.character(season)]]$injury_report$live_check
+  }
+  entry$injury_report <- list(
+    file = sprintf("injury_report_%d.csv", season),
+    rows = write_csv(report, file.path("data/cache", sprintf("injury_report_%d.csv", season))),
+    report_time = iso_utc(attr(report, "report_time")),
+    live_check = live_check, out_but_played = check$out_but_played,
+    without_list = check$without_list)
   entry$generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   manifest$seasons[[as.character(season)]] <- entry
 }

@@ -44,12 +44,11 @@ Click a link, or call it from code. Everything comes back as JSON.
   `?from=` and `?days=` as the team route. Games after the logs
   run out are unknown, not games sat, and the response says how
   far the logs go (`logs_through`). Each player also carries an
-  `injuries` list for the window: injury spells from the league's
-  official game-day injury reports, back to 2018-19, with status
-  and reason as reported. `data.injuries.coverage` says where that
-  came from and whether it could actually be read. If the source
-  cannot be read, the lists are empty and `available` is false.
-  Empty means unknown there, not nobody hurt.
+  `injuries` list for the window, from the same report as the two
+  routes below. `data.injuries.not_on_roster_yet` has the players
+  who are out and have not played for the team this season. If the
+  report cannot be read, `coverage.available` is false and the
+  lists are empty. Empty means unknown there, not nobody hurt.
 - `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
   window: games played against team games, minutes, rest between
   appearances, and travel between venues where he actually played.
@@ -70,6 +69,20 @@ Click a link, or call it from code. Everything comes back as JSON.
   — player game logs for the season: one row per appearance with
   minutes, the full box-score line and rest since his previous
   appearance. Drop `&team=` for every team.
+- [`/v1/injuries/current`](https://airball-api.onrender.com/v1/injuries/current)
+  — who is out now, every team, from the NBA's official injury
+  report. The NBA publishes a new one every 15 minutes and this
+  route looks for it, so on a game day it is up to date. For each
+  team it has the newest game the team has filed for: status,
+  reason, type, since when the player is out and how many games he
+  has missed. `next_game: false` means the team has not filed for
+  its next game yet, so you get the list of the last one.
+  `?team=DEN` narrows it to one team.
+- [`/v1/injuries?season=2026&team=DEN`](https://airball-api.onrender.com/v1/injuries?season=2026&team=DEN)
+  — the same report game by game, back to December 2018. Always the
+  last version before the game was played. `&date=2026-12-23` gives
+  one night. `filed: false` means the team never sent its report,
+  which is not the same as nobody being out.
 - [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)
   — density table, all teams.
 - [`/v1/features`](https://airball-api.onrender.com/v1/features) —
@@ -102,6 +115,10 @@ The definitions matter more than the endpoints, so:
   window can actually be computed.
 - Altitude is arena elevation. Denver is the only home venue above
   the 1,500 m flag. Salt Lake City is close but under.
+- Out means out. The injury lists come from the last version of the
+  report for each game, not from what a team said that morning.
+  Every day the build checks them against the box scores: a player
+  listed out cannot have played.
 - Scores are in there for games already played (`W 112-104`, margin).
 - Venue, city and date are the real ones: Austin and Manchester
   showcase games, international games, the 2019-20 bubble in Lake
@@ -155,9 +172,9 @@ MIT licence.
 ## Cached seasons
 
 Past games do not change, so season tables (schedule features,
-player logs, injury spells, 2018-19 onward) are precomputed into
-`data/cache/` and the API reads those files first. A daily GitHub
-Actions job rebuilds the current season; the snapshot id in each
+player logs, injury reports, 2018-19 onward) are precomputed into
+`data/cache/` and the API reads those files first. A GitHub Actions
+job rebuilds the current season twice a day; the snapshot id in each
 response names the cache generation date, so you can see how fresh
 the data is. If a cache file is missing or stale, the API falls
 back to fetching live. `scripts/build_cache.R` rebuilds any season.

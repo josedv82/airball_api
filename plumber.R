@@ -14,6 +14,7 @@
 # GitHub noreply address in DESCRIPTION only.
 
 source("R/v1.R")
+source("R/injuries.R")
 
 #* @apiTitle airball_api
 #* @apiDescription NBA schedule, travel and density metrics (schedule/load only; no win probability in v1).
@@ -39,6 +40,7 @@ function(pr) {
         season <- airball_current_season()
         load_feature_table(season, "warmup")
         load_player_logs(season, "warmup")
+        load_injury_report(season, "warmup")
         .warm_state$last_warm_at <- iso_utc()
         .warm_state$last_warm_error <- NULL
         message("airball_api: caches warmed for season ", season)
@@ -92,7 +94,8 @@ function(res) {
     data = list(status = "ok", api_version = API_VERSION,
                 airball_version = airball_version(),
                 data_last_verified = "2026-12-22",
-                cache = cache_status()),
+                cache = cache_status(),
+                injury_report = injury_status()),
     meta = v1_meta(request_id)
   ), request_id, path = "/v1/health")
 }
@@ -192,10 +195,9 @@ function(team, from = NULL, days = 14, res) {
   if (is_v1_error(loaded)) return(fail(res, loaded))
   logs <- load_player_logs(season, request_id)
   if (is_v1_error(logs)) return(fail(res, logs))
-  # Injury transactions never fail the request: on source failure
-  # the payload carries coverage.available = FALSE instead.
-  injuries <- fetch_injury_transactions(team, start,
-                                        start + days - 1L, request_id)
+  # The injury report never fails the request: on source failure the
+  # payload carries coverage.available = FALSE instead.
+  injuries <- load_injury_report(season, request_id)
   meta <- v1_meta(request_id, loaded$source_snapshot_id,
                   loaded$venue_table_version, loaded$is_provisional)
   respond(res, players_road_trip_payload(loaded$features, logs, team,
@@ -314,6 +316,67 @@ function(season = NULL, team = NULL, res) {
                  if (!is.null(team)) paste0("&team=", team) else ""))
 }
 
+#* Official injury report, game by game: for each team and game the
+#* last version of the league's report, with status, reason, since
+#* when he is out and how many games he has missed. All teams, or
+#* one team with ?team=, one day with ?date=.
+#* @param season Season start year or label, e.g. 2026 or 2026-27
+#* @param team Optional 3-letter tricode filter, e.g. DEN
+#* @param date Optional game date, YYYY-MM-DD
+#* @get /v1/injuries
+function(season = NULL, team = NULL, date = NULL, res) {
+  request_id <- new_request_id()
+  if (!is.null(date) && nzchar(date)) {
+    date <- validate_date(date, "date", request_id)
+    if (is_v1_error(date)) return(fail(res, date))
+    season <- season %||% airball_current_season(date)
+  } else {
+    date <- NULL
+  }
+  season <- validate_season(season %||% airball_current_season(), request_id)
+  if (is_v1_error(season)) return(fail(res, season))
+  if (season < 2018L) {
+    return(fail(res, v1_error(400, "invalid_parameter",
+      "Injury reports start in 2018-19.", request_id)))
+  }
+  if (!is.null(team) && nzchar(team)) {
+    team <- validate_team(team, request_id)
+    if (is_v1_error(team)) return(fail(res, team))
+  } else {
+    team <- NULL
+  }
+  loaded <- load_injury_report(season, request_id)
+  if (is_v1_error(loaded)) return(fail(res, loaded))
+  meta <- injury_meta(request_id, loaded, season)
+  respond(res, injury_report_payload(loaded, season, meta, team, date),
+          request_id, season, loaded$source_snapshot_id, "/v1/injuries",
+          paste0("season=", season,
+                 if (!is.null(team)) paste0("&team=", team),
+                 if (!is.null(date)) paste0("&date=", date)))
+}
+
+#* Who is out now: for every team (or ?team=) the newest game it has
+#* filed an injury report for. Reads the NBA's newest report, which
+#* comes out every 15 minutes.
+#* @param team Optional 3-letter tricode filter, e.g. DEN
+#* @get /v1/injuries/current
+function(team = NULL, res) {
+  request_id <- new_request_id()
+  if (!is.null(team) && nzchar(team)) {
+    team <- validate_team(team, request_id)
+    if (is_v1_error(team)) return(fail(res, team))
+  } else {
+    team <- NULL
+  }
+  season <- airball_current_season()
+  loaded <- load_injury_report(season, request_id)
+  if (is_v1_error(loaded)) return(fail(res, loaded))
+  respond(res, injury_current_payload(
+    loaded, injury_meta(request_id, loaded, season), team),
+    request_id, season, loaded$source_snapshot_id,
+    "/v1/injuries/current", paste0("team=", team %||% ""))
+}
+
 #* Density table, all teams.
 #* @param season Season start year or label
 #* @get /v1/schedule/density
@@ -375,28 +438,13 @@ function(start_season = NULL, end_season = NULL) {
 }
 
 #* @get /nba_injuries
-function(start_date = "2017-01-01", end_date = "2018-01-01",
+function(start_date = format(Sys.Date() - 13L), end_date = format(Sys.Date()),
          team = "", player = "") {
   out <- airball::nba_injuries(start_date = start_date,
                                end_date = end_date, team = team,
                                player = player)
   if (!is.data.frame(out)) {
-    # Surface why, instead of a bare null.
-    diag <- tryCatch({
-      seasons <- airball:::.injury_seasons_for_range(
-        as.Date(start_date), as.Date(end_date))
-      frame <- hoopR::load_nba_stats_injury_report(
-        seasons = max(2018L, min(seasons)))
-      list(hoopr_version = as.character(
-             utils::packageVersion("hoopR")),
-           rows = nrow(frame), cols = names(frame))
-    }, error = function(e) list(
-      hoopr_version = tryCatch(
-        as.character(utils::packageVersion("hoopR")),
-        error = function(e2) NA_character_),
-      error = conditionMessage(e)))
-    return(list(error = "nba_injuries returned no data",
-                diagnostics = diag))
+    return(list(error = "The injury reports could not be read."))
   }
   out
 }
