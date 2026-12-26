@@ -1,192 +1,191 @@
 # airball_api
 
-The airball (my R package) numbers, over HTTP, for those who may prefer a normal API over using R.
+NBA travel, rest, schedule density and injury reports as JSON. No key, no
+sign-up. The numbers come from the R package
+[airball](https://github.com/josedv82/airball).
 
-[airball](https://github.com/josedv82/airball) is my R package for
-schedule load: how far a team flew, how many time zones they crossed,
-how much rest they got, how that compares to today's opponent, etc
-Useful numbers, but only if you run R. This repo serves them as JSON
-so a dashboard, an app, or just a curious person with a browser can explore and build on top of this.
+```
+https://airball-api.onrender.com
+```
 
-This is live at https://airball-api.onrender.com. No key, no sign-up. Just a
-warning: it runs on a free instance that goes to sleep when nobody's
-using it, so the first request can take up to a minute. After that
-it's quicker.
+It runs on a free server that falls asleep when nobody uses it, so the first
+request can take up to a minute. After that it's quick.
 
-If you want to see what the data looks like as an actual report,
-that's [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
-([repo](https://github.com/josedv82/NBA-Game-Density-App)), including
-Team, Next stretch, Tired and Fresh tags, Schedule luck and
-Players, Just back. It reads from this API.
+## What do Denver's next 14 days look like?
 
-## Try it
+```sh
+curl "https://airball-api.onrender.com/v1/teams/DEN/road-trip/glance?from=2026-12-25"
+```
 
-Click a link, or call it from code. Everything comes back as JSON.
+```json
+{
+  "team": "DEN",
+  "window": { "start_date": "2026-12-25", "end_date": "2027-01-07", "days": 14 },
+  "summary": {
+    "games_count": 8,
+    "home_games": 5,
+    "away_games": 3,
+    "back_to_backs_count": 2,
+    "total_travel_km": 6508.5,
+    "net_tz_shift_hours": 3,
+    "min_rest_days": 0
+  },
+  "pinch_points": [
+    { "game_date_local": "2026-12-28", "detail": "Second night of a back-to-back." },
+    { "game_date_local": "2027-01-03", "detail": "Second night of a back-to-back." },
+    { "game_date_local": "2026-12-28", "detail": "Third game in four nights." }
+  ],
+  "next_game": {
+    "opponent": "GSW",
+    "game_date_local": "2026-12-25",
+    "venue_city": "San Francisco",
+    "rest_days_calendar": 1,
+    "travel_distance_km": 556
+  }
+}
+```
 
-- [`/v1/health`](https://airball-api.onrender.com/v1/health) — is it
-  awake, and what versions are running.
-- [`/v1/ping`](https://airball-api.onrender.com/v1/ping) — just
-  `{"status":"ok"}`. The cheapest route here; it exists so a cron
-  can keep the free instance awake (see below).
-- [`/v1/teams/LAL/road-trip`](https://airball-api.onrender.com/v1/teams/LAL/road-trip)
-  — a team's next stretch: games, legs, rest, density, pinch points.
-  Swap `LAL` for any team code. `?days=7` changes the window
-  (default 14), `?from=2027-01-05` sets the start date.
-- [`/v1/teams/LAL/road-trip/glance`](https://airball-api.onrender.com/v1/teams/LAL/road-trip/glance)
-  — the short version. Headline totals, next game, the three
-  toughest spots.
-- [`/v1/teams/LAL/players`](https://airball-api.onrender.com/v1/teams/LAL/players)
-  — everyone who has appeared for the team this season, most recent
-  first. The ids here are what the next route takes.
-- [`/v1/teams/LAL/players/road-trip`](https://airball-api.onrender.com/v1/teams/LAL/players/road-trip)
-  — the whole roster at once for a window: games, minutes, rest
-  and travel per player, sorted by minutes in the window. Same
-  `?from=` and `?days=` as the team route. Games after the logs
-  run out are unknown, not games sat, and the response says how
-  far the logs go (`logs_through`). Each player also carries an
-  `injuries` list for the window, from the same report as the two
-  routes below. `data.injuries.not_on_roster_yet` has the players
-  who are out and have not played for the team this season. If the
-  report cannot be read, `coverage.available` is false and the
-  lists are empty. Empty means unknown there, not nobody hurt.
-- `/v1/teams/LAL/players/<player_id>/road-trip` — one player's
-  window: games played against team games, minutes, rest between
-  appearances, and travel between venues where he actually played.
-  Same `?from=` and `?days=` as the team route. One warning that
-  matters: sitting a game does not mean he stayed home. Players
-  usually travel when inactive, so player travel understates it for
-  anyone who sat games mid-trip. The rest-between-appearances
-  comparison is the safe one.
-- [`/v1/teams/LAL/travel`](https://airball-api.onrender.com/v1/teams/LAL/travel)
-  — season travel summary for one team.
-- [`/v1/schedule?season=2026`](https://airball-api.onrender.com/v1/schedule?season=2026)
-  — the full season, every team, one row per team-game: scores,
-  rest (yours and the opponent's), travel, time zones, density,
-  venue coordinates. `season` is the start year (2026 = 2026-27)
-  and defaults to the current season; `&team=LAL` narrows it to
-  one team.
-- [`/v1/players/game-logs?season=2026&team=DEN`](https://airball-api.onrender.com/v1/players/game-logs?season=2026&team=DEN)
-  — player game logs for the season: one row per appearance with
-  minutes, the full box-score line and rest since his previous
-  appearance. Drop `&team=` for every team.
-- [`/v1/injuries/current`](https://airball-api.onrender.com/v1/injuries/current)
-  — who is out now, every team, from the NBA's official injury
-  report. The NBA publishes a new one every 15 minutes and this
-  route looks for it, so on a game day it is up to date. For each
-  team it has the newest game the team has filed for: status,
-  reason, type, since when the player is out and how many games he
-  has missed. `next_game: false` means the team has not filed for
-  its next game yet, so you get the list of the last one.
-  `?team=DEN` narrows it to one team.
-- [`/v1/injuries?season=2026&team=DEN`](https://airball-api.onrender.com/v1/injuries?season=2026&team=DEN)
-  — the same report game by game, back to December 2018. Always the
-  last version before the game was played. `&date=2026-12-23` gives
-  one night. `filed: false` means the team never sent its report,
-  which is not the same as nobody being out.
-- [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)
-  — density table, all teams.
-- [`/v1/features`](https://airball-api.onrender.com/v1/features) —
-  every metric defined: name, unit, what it means. Start here if a
-  number doesn't make sense.
+This one is shortened. The full answers have more fields and sit inside `data`
+(for injuries, `data.teams`).
 
-The old unversioned routes still work too (`/nba_travel`,
-`/nba_player_travel`, `/nba_density`, `/nba_injuries`,
-`/nba_travel_plot`). Same calculations underneath.
+## Who is out?
+
+```sh
+curl "https://airball-api.onrender.com/v1/injuries/current?team=GSW"
+```
+
+```json
+{
+  "date": "2026-12-25",
+  "team": "GSW",
+  "opponent": "DEN",
+  "is_home": true,
+  "filed": true,
+  "report_time": "2026-12-26T04:45:00Z",
+  "source": "live",
+  "players": [
+    {
+      "player_id": "1629001",
+      "player": "De'Anthony Melton",
+      "status": "Out",
+      "reason": "Left Knee Injury Management",
+      "type": "injury",
+      "out_since": "2026-12-16",
+      "missed_before": 5
+    },
+    {
+      "player_id": "201939",
+      "player": "Stephen Curry",
+      "status": "Available",
+      "reason": "Right Elbow Injury Management",
+      "type": "injury",
+      "out_since": null,
+      "missed_before": null
+    }
+  ],
+  "next_game": false,
+  "not_filed_yet": "2026-12-27"
+}
+```
+
+Two of the six players. This is the NBA's official report. A new one comes out
+every 15 minutes and the API looks for it. If `filed` is `false`, the team has
+not sent its list yet: unknown, not nobody out.
+
+## Every game, in Python
+
+```python
+import pandas as pd, requests
+
+url = "https://airball-api.onrender.com/v1/schedule?season=2026"
+games = pd.DataFrame(requests.get(url, timeout=120).json()["data"]["games"])
+
+games[(games.team == "DEN") & (games.game_date_local >= "2026-12-21")].head(6)
+```
+
+All 49 columns. Scroll the table sideways.
+
+<table>
+<tr><th nowrap>game_id</th><th nowrap>game_id_nba</th><th nowrap>game_id_espn</th><th nowrap>season</th><th nowrap>season_label</th><th nowrap>season_phase</th><th nowrap>tipoff_utc</th><th nowrap>game_date_local</th><th nowrap>team</th><th nowrap>team_name</th><th nowrap>opponent</th><th nowrap>opponent_name</th><th nowrap>is_home</th><th nowrap>is_neutral_site</th><th nowrap>venue_name</th><th nowrap>venue_city</th><th nowrap>venue_lat</th><th nowrap>venue_lon</th><th nowrap>venue_tz</th><th nowrap>score_for</th><th nowrap>score_against</th><th nowrap>margin</th><th nowrap>result</th><th nowrap>opponent_rest_days</th><th nowrap>rest_days_calendar</th><th nowrap>hours_since_prev_tipoff</th><th nowrap>is_back_to_back</th><th nowrap>travel_distance_km</th><th nowrap>travel_distance_mi</th><th nowrap>tz_offset_change_hours</th><th nowrap>tz_direction</th><th nowrap>rest_advantage_days</th><th nowrap>rest_advantage_hours</th><th nowrap>travel_advantage_km</th><th nowrap>tz_advantage_hours</th><th nowrap>games_in_prev_7d_incl</th><th nowrap>games_in_prev_14d_incl</th><th nowrap>games_in_next_7d_incl</th><th nowrap>games_in_next_14d_incl</th><th nowrap>back_to_backs_in_prev_14d</th><th nowrap>cumulative_travel_km_7d</th><th nowrap>cumulative_travel_km_14d</th><th nowrap>is_three_in_four</th><th nowrap>is_four_in_six</th><th nowrap>venue_elevation_m</th><th nowrap>elevation_change_m</th><th nowrap>is_high_altitude_venue</th><th nowrap>model</th><th nowrap>feature_null_reasons</th></tr>
+<tr><td nowrap>401910168</td><td nowrap>None</td><td nowrap>401910168</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-22T03:30:00Z</td><td nowrap>2026-12-21</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>LAC</td><td nowrap>LA Clippers</td><td nowrap>False</td><td nowrap>False</td><td nowrap>Intuit Dome</td><td nowrap>Inglewood</td><td nowrap align="right">33.945</td><td nowrap align="right">-118.343</td><td nowrap>America/Los_Angeles</td><td nowrap align="right">126</td><td nowrap align="right">88</td><td nowrap align="right">38</td><td nowrap>W</td><td nowrap align="right">0</td><td nowrap align="right">1</td><td nowrap align="right">49.5</td><td nowrap align="right">False</td><td nowrap align="right">1348.7</td><td nowrap align="right">838</td><td nowrap align="right">-1</td><td nowrap>west</td><td nowrap align="right">1</td><td nowrap align="right">25</td><td nowrap align="right">-1348.7</td><td nowrap align="right">-1</td><td nowrap align="right">4</td><td nowrap align="right">6</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">0</td><td nowrap align="right">3945.6</td><td nowrap align="right">6427.8</td><td nowrap>False</td><td nowrap>False</td><td nowrap align="right">38</td><td nowrap align="right">-1571</td><td nowrap>False</td><td nowrap>None</td><td nowrap>None</td></tr>
+<tr><td nowrap>401910184</td><td nowrap>None</td><td nowrap>401910184</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-24T03:00:00Z</td><td nowrap>2026-12-23</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>LAL</td><td nowrap>Los Angeles Lakers</td><td nowrap>False</td><td nowrap>False</td><td nowrap>Crypto.com Arena</td><td nowrap>Los Angeles</td><td nowrap align="right">34.043</td><td nowrap align="right">-118.2673</td><td nowrap>America/Los_Angeles</td><td nowrap align="right">132</td><td nowrap align="right">110</td><td nowrap align="right">22</td><td nowrap>W</td><td nowrap align="right">1</td><td nowrap align="right">1</td><td nowrap align="right">47.5</td><td nowrap align="right">False</td><td nowrap align="right">12.9</td><td nowrap align="right">8</td><td nowrap align="right">0</td><td nowrap>none</td><td nowrap align="right">0</td><td nowrap align="right">-0.5</td><td nowrap align="right">-12.9</td><td nowrap align="right">0</td><td nowrap align="right">4</td><td nowrap align="right">7</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">0</td><td nowrap align="right">2938.4</td><td nowrap align="right">6440.7</td><td nowrap>False</td><td nowrap>False</td><td nowrap align="right">71</td><td nowrap align="right">33</td><td nowrap>False</td><td nowrap>None</td><td nowrap>None</td></tr>
+<tr><td nowrap>401909101</td><td nowrap>None</td><td nowrap>401909101</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-26T03:30:00Z</td><td nowrap>2026-12-25</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>GSW</td><td nowrap>Golden State Warriors</td><td nowrap>False</td><td nowrap>False</td><td nowrap>Chase Center</td><td nowrap>San Francisco</td><td nowrap align="right">37.768</td><td nowrap align="right">-122.3877</td><td nowrap>America/Los_Angeles</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap>NaN</td><td nowrap align="right">1</td><td nowrap align="right">1</td><td nowrap align="right">48.5</td><td nowrap align="right">False</td><td nowrap align="right">556</td><td nowrap align="right">345</td><td nowrap align="right">0</td><td nowrap>none</td><td nowrap align="right">0</td><td nowrap align="right">0.5</td><td nowrap align="right">3.8</td><td nowrap align="right">0</td><td nowrap align="right">4</td><td nowrap align="right">7</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">0</td><td nowrap align="right">1917.6</td><td nowrap align="right">5476.2</td><td nowrap>False</td><td nowrap>False</td><td nowrap align="right">5</td><td nowrap align="right">-66</td><td nowrap>False</td><td nowrap>None</td><td nowrap>None</td></tr>
+<tr><td nowrap>401910203</td><td nowrap>None</td><td nowrap>401910203</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-28T01:00:00Z</td><td nowrap>2026-12-27</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>IND</td><td nowrap>Indiana Pacers</td><td nowrap>True</td><td nowrap>False</td><td nowrap>Ball Arena</td><td nowrap>Denver</td><td nowrap align="right">39.7487</td><td nowrap align="right">-105.0077</td><td nowrap>America/Denver</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap>NaN</td><td nowrap align="right">0</td><td nowrap align="right">1</td><td nowrap align="right">45.5</td><td nowrap align="right">False</td><td nowrap align="right">1520.5</td><td nowrap align="right">945</td><td nowrap align="right">1</td><td nowrap>east</td><td nowrap align="right">1</td><td nowrap align="right">18.5</td><td nowrap align="right">-924.9</td><td nowrap align="right">-1</td><td nowrap align="right">4</td><td nowrap align="right">7</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">0</td><td nowrap align="right">3438.2</td><td nowrap align="right">6035</td><td nowrap>False</td><td nowrap>False</td><td nowrap align="right">1609</td><td nowrap align="right">1604</td><td nowrap>True</td><td nowrap>None</td><td nowrap>None</td></tr>
+<tr><td nowrap>401910210</td><td nowrap>None</td><td nowrap>401910210</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-29T03:30:00Z</td><td nowrap>2026-12-28</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>MIN</td><td nowrap>Minnesota Timberwolves</td><td nowrap>True</td><td nowrap>False</td><td nowrap>Ball Arena</td><td nowrap>Denver</td><td nowrap align="right">39.7487</td><td nowrap align="right">-105.0077</td><td nowrap>America/Denver</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap>NaN</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap align="right">26.5</td><td nowrap align="right">True</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap>none</td><td nowrap align="right">0</td><td nowrap align="right">0.5</td><td nowrap align="right">1520.5</td><td nowrap align="right">1</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">4</td><td nowrap align="right">7</td><td nowrap align="right">1</td><td nowrap align="right">2089.5</td><td nowrap align="right">6035</td><td nowrap>True</td><td nowrap>True</td><td nowrap align="right">1609</td><td nowrap align="right">0</td><td nowrap>True</td><td nowrap>None</td><td nowrap>None</td></tr>
+<tr><td nowrap>401910230</td><td nowrap>None</td><td nowrap>401910230</td><td nowrap align="right">2026</td><td nowrap>2026-27</td><td nowrap>regular</td><td nowrap>2026-12-31T21:00:00Z</td><td nowrap>2026-12-31</td><td nowrap>DEN</td><td nowrap>Denver Nuggets</td><td nowrap>MIN</td><td nowrap>Minnesota Timberwolves</td><td nowrap>False</td><td nowrap>False</td><td nowrap>Target Center</td><td nowrap>Minneapolis</td><td nowrap align="right">44.9795</td><td nowrap align="right">-93.276</td><td nowrap>America/Chicago</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap align="right">NaN</td><td nowrap>NaN</td><td nowrap align="right">2</td><td nowrap align="right">2</td><td nowrap align="right">65.5</td><td nowrap align="right">False</td><td nowrap align="right">1124.1</td><td nowrap align="right">698</td><td nowrap align="right">1</td><td nowrap>east</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap align="right">0</td><td nowrap align="right">4</td><td nowrap align="right">7</td><td nowrap align="right">4</td><td nowrap align="right">8</td><td nowrap align="right">1</td><td nowrap align="right">3200.7</td><td nowrap align="right">4562.3</td><td nowrap>False</td><td nowrap>False</td><td nowrap align="right">264</td><td nowrap align="right">-1345</td><td nowrap>False</td><td nowrap>None</td><td nowrap>None</td></tr>
+</table>
+
+And a chart from the same table:
+
+```python
+tired = games[(games.is_back_to_back == True) & (games.opponent_rest_days > 0)]
+ax = tired.team.value_counts().plot.bar(
+    figsize=(10, 3.5), color="#a83a26", width=0.8, xlabel="",
+    title="2026-27: nights on a back-to-back against a rested team")
+ax.figure.savefig("tired-nights.png", bbox_inches="tight")
+```
+
+<p><img src="docs/images/tired-nights.png" width="800" alt="Bar chart. Brooklyn, Boston, Dallas and Toronto have 14 nights on a back-to-back against a rested team, Minnesota, Oklahoma City and Memphis have 7." /></p>
+
+## All the routes
+
+**Schedule**
+
+- [`/v1/schedule?season=2026`](https://airball-api.onrender.com/v1/schedule?season=2026)<br>Every game, every team: score, rest, travel, time zones, density
+- [`/v1/schedule/density`](https://airball-api.onrender.com/v1/schedule/density)<br>Back-to-backs, 3 in 4, 4 in 5, 5 in 7
+- [`/v1/teams/DEN/road-trip`](https://airball-api.onrender.com/v1/teams/DEN/road-trip)<br>The next 14 days, game by game and trip by trip
+- [`/v1/teams/DEN/road-trip/glance`](https://airball-api.onrender.com/v1/teams/DEN/road-trip/glance)<br>The same, short
+- [`/v1/teams/DEN/travel`](https://airball-api.onrender.com/v1/teams/DEN/travel)<br>Travel over the whole season
+
+**Who is out**
+
+- [`/v1/injuries/current`](https://airball-api.onrender.com/v1/injuries/current)<br>Who is out now, all teams
+- [`/v1/injuries?season=2026&team=DEN`](https://airball-api.onrender.com/v1/injuries?season=2026&team=DEN)<br>The report for each game, back to December 2018
+
+**Players**
+
+- [`/v1/teams/DEN/players`](https://airball-api.onrender.com/v1/teams/DEN/players)<br>Who has played this season, with their ids
+- [`/v1/teams/DEN/players/road-trip`](https://airball-api.onrender.com/v1/teams/DEN/players/road-trip)<br>Games, minutes, rest and travel for each player
+- [`/v1/teams/DEN/players/203999/road-trip`](https://airball-api.onrender.com/v1/teams/DEN/players/203999/road-trip)<br>The same for one player
+- [`/v1/players/game-logs?season=2026&team=DEN`](https://airball-api.onrender.com/v1/players/game-logs?season=2026&team=DEN)<br>Box scores with rest days
+
+**The rest**
+
+- [`/v1/features`](https://airball-api.onrender.com/v1/features)<br>What every number means, with its unit
+- [`/v1/health`](https://airball-api.onrender.com/v1/health)<br>Is it awake, and which version
+
+`season` is the year it starts, from 2018. The road trip routes take `from`
+(a date) and `days` (7 to 31). More detail in [docs/routes.md](docs/routes.md).
 
 ## Reading the numbers
 
-The definitions matter more than the endpoints, so:
-
-- Rest is calendar days off. Back-to-back is 0. A season opener has
-  no previous game, so rest comes back `null` for that game.
-  That's the rule everywhere here: unknown is `null`, never quietly
-  turned into zero.
-- Rest advantage is your rest minus tonight's opponent's rest.
-  Positive means you're fresher. Travel and time-zone advantage work
-  the same way.
-- Travel is straight-line distance between arenas. It's a load
-  proxy. It is not the flight the team actually took, and it doesn't
-  assume they went home between games unless the gap is long enough
-  that they almost certainly did (you can adjust this gap on your query in the R package)
-- Time-zone shift is signed hours, worked out at each tip-off, so
-  daylight saving doesn't mess it up.
-- Density counts games in 7 and 14 day windows, back-to-backs,
-  3-in-4, 4-in-6. Cumulative travel only shows up when the whole
-  window can actually be computed.
-- Altitude is arena elevation. Denver is the only home venue above
-  the 1,500 m flag. Salt Lake City is close but under.
-- Out means out. The injury lists come from the last version of the
-  report for each game, not from what a team said that morning.
-  Every day the build checks them against the box scores: a player
-  listed out cannot have played.
-- Scores are in there for games already played (`W 112-104`, margin).
-- Venue, city and date are the real ones: Austin and Manchester
-  showcase games, international games, the 2019-20 bubble in Lake
-  Buena Vista and Toronto's 2020-21 home games in Tampa all carry
-  their actual arena, coordinates and local date. The NBA Cup
-  championship game is `season_phase: "cup_final"` (it does not
-  count in the regular-season standings); play-in games are
-  `season_phase: "play_in"`, fetched from ESPN's scoreboard because
-  the hoopR loader omits them, and count for rest and travel only;
-  All-Star weekend games are not in the tables.
-
-The obvious caveat: this is schedule load only. It doesn't know
-the actual flight plan, who slept badly, or anything else that
-happens inside a team. It describes the demand the schedule creates, only.
-
-## Where it fits
-
-The repos that I keep in sync:
-
-- [airball](https://github.com/josedv82/airball) — the engine. Raw
-  tables, every team, every game, if you want to do your own thing.
-- airball_api — this repo. The same numbers over HTTP.
-- [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
-  ([repo](https://github.com/josedv82/NBA-Game-Density-App)) — the one
-  app that reads this API: density, next stretch, Schedule luck,
-  Just back and win chance.
-- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
-  — the win-chance model behind the app.
-
-Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
-
-Schedule data comes via [hoopR](https://hoopr.sportsdataverse.org/)
-from the SportsDataverse developers.
+- Unknown is `null`, never 0.
+- Rest is days off. A back-to-back is 0.
+- A rest advantage above 0 means the team is fresher than its opponent.
+- Travel is a straight line from arena to arena. Nobody outside the team knows
+  the real flight.
 
 ## Run your own
 
-```bash
+```sh
 docker build -t airball-api .
 docker run --rm -p 8000:8000 airball-api
 curl http://localhost:8000/v1/health
 ```
 
-## Something wrong?
-
-Open an [issue](https://github.com/josedv82/airball_api/issues).
-If a number looks wrong, include the URL you called and the request
-id from the response.
-
-MIT licence.
-
-## Cached seasons
-
-Past games do not change, so season tables (schedule features,
-player logs, injury reports, 2018-19 onward) are precomputed into
-`data/cache/` and the API reads those files first. A GitHub Actions
-job rebuilds the current season twice a day; the snapshot id in each
-response names the cache generation date, so you can see how fresh
-the data is. If a cache file is missing or stale, the API falls
-back to fetching live. `scripts/build_cache.R` rebuilds any season.
-
-## Keeping it awake
-
-Free Render instances spin down after 15 minutes without
-traffic, which is where that slow first request comes from.
-The fix that costs nothing is an external cron pinging
-`/v1/ping` every 10 minutes. One always-awake service uses
-720–744 of the workspace's 750 free instance hours a month,
-so this only works while it is the only free web service in
-the workspace. Setup (GitHub Actions or cron-job.org), the
-exact workflow file to paste, and the caveats are in
+To stop a free server from falling asleep, see
 [docs/keep-alive.md](docs/keep-alive.md).
+
+## Built on this API
+
+- [NBA Schedule Density](https://josedv82.github.io/NBA-Game-Density-App/web/)
+  ([code](https://github.com/josedv82/NBA-Game-Density-App)), the app
+- [The version for Meta Ray-Ban Display](https://github.com/josedv82/nba_schedule_meta_display)
+- [The win chance model](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
+
+A number looks wrong? Open an
+[issue](https://github.com/josedv82/airball_api/issues) with the address you
+called and the `request_id` in the answer.
+
+Schedule and player data come from
+[hoopR](https://hoopr.sportsdataverse.org/). MIT licence.
