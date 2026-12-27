@@ -176,19 +176,19 @@
       },
       "player_logs": {
         "file": "player_logs_2026.csv",
-        "rows": 10069,
-        "logs_through": "2026-12-25"
+        "rows": 10241,
+        "logs_through": "2026-12-26"
       },
       "injury_report": {
         "file": "injury_report_2026.csv",
-        "rows": 4649,
-        "report_time": "2026-12-26T19:15:00Z",
+        "rows": 4709,
+        "report_time": "2026-12-27T16:15:00Z",
         "live_check": true,
         "out_but_played": 0,
         "without_list": 0
       },
-      "generated_at": "2026-12-26T19:25:45Z"
+      "generated_at": "2026-12-27T16:27:41Z"
     }
   },
-  "generated_at": "2026-12-26T19:25:45Z"
+  "generated_at": "2026-12-27T16:27:41Z"
 }
