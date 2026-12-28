@@ -1,9 +1,15 @@
 name: Update season cache
 on:
   schedule:
-    # 09:30 UTC after the last games. 15:10 UTC after the season file with
-    # the injury reports is updated, usually around 14:40.
+    # Several staggered chances after the US games finish, because GitHub
+    # can start scheduled jobs hours late. A run that finds nothing changed
+    # makes no commit and does not trigger a Render deploy. The 15:10 UTC
+    # run is after the season file with the injury reports is updated,
+    # usually around 14:40.
+    - cron: "47 7 * * *"
     - cron: "30 9 * * *"
+    - cron: "47 9 * * *"
+    - cron: "47 11 * * *"
     - cron: "10 15 * * *"
   workflow_dispatch:
     inputs:
