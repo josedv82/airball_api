@@ -182,13 +182,13 @@
       "injury_report": {
         "file": "injury_report_2026.csv",
         "rows": 5051,
-        "report_time": "2026-12-31T17:15:00Z",
+        "report_time": "2026-12-31T17:30:00Z",
         "live_check": true,
         "out_but_played": 0,
         "without_list": 0
       },
-      "generated_at": "2026-12-31T17:27:07Z"
+      "generated_at": "2026-12-31T17:34:14Z"
     }
   },
-  "generated_at": "2026-12-31T17:27:07Z"
+  "generated_at": "2026-12-31T17:34:14Z"
 }
