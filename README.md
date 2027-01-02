@@ -33,10 +33,7 @@ curl "https://airball-api.onrender.com/v1/teams/DEN/road-trip/glance?from=2026-1
 ```
 
 <p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/denver-14-days-dark.svg">
-  <img src="docs/images/denver-14-days-light.svg" width="100%" alt="Denver's games from 25 December 2026: at GSW on the 25th, IND and MIN at home on the 27th and 28th (back-to-back), at MIN on the 31st, NYK and DET at home on 2 and 3 January (back-to-back), PHX at home on the 5th, at CHA on the 7th. 6,509 km in total.">
-</picture>
+  <img src="docs/images/denver-14-days.svg" width="100%" alt="Denver's games from 25 December 2026: at GSW on the 25th, IND and MIN at home on the 27th and 28th (back-to-back), at MIN on the 31st, NYK and DET at home on 2 and 3 January (back-to-back), PHX at home on the 5th, at CHA on the 7th. 6,509 km in total.">
 </p>
 
 ```json
@@ -162,7 +159,7 @@ And a chart from the same table:
 tired = games[(games.is_back_to_back == True) & (games.opponent_rest_days > 0)]
 nights = tired.team.value_counts().sort_index().sort_values(ascending=False, kind="stable")
 
-ink = "#1f2328"  # "#f0f6fc" on a dark page
+ink = "#1f2328"
 ax = nights.plot.bar(figsize=(10, 3.6), color="#d9601f", width=0.72, xlabel="")
 ax.set_title("2026-27: nights on a back-to-back against a rested team",
              loc="left", color=ink, weight="bold", pad=14)
@@ -170,14 +167,11 @@ ax.bar_label(ax.containers[0], color=ink, padding=2)
 ax.spines[:].set_visible(False)
 ax.set_yticks([])
 ax.tick_params(length=0, colors=ink)
-ax.figure.savefig("tired-nights.png", dpi=200, bbox_inches="tight", transparent=True)
+ax.figure.savefig("tired-nights.png", dpi=200, bbox_inches="tight", pad_inches=0.25)
 ```
 
 <p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tired-nights-dark.png">
-  <img src="docs/images/tired-nights-light.png" width="100%" alt="Bar chart. Brooklyn, Boston, Dallas and Toronto have 14 nights on a back-to-back against a rested team, Memphis, Minnesota and Oklahoma City have 7.">
-</picture>
+  <img src="docs/images/tired-nights.png" width="100%" alt="Bar chart. Brooklyn, Boston, Dallas and Toronto have 14 nights on a back-to-back against a rested team, Memphis, Minnesota and Oklahoma City have 7.">
 </p>
 
 ## All the routes
